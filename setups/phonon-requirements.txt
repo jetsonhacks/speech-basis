@@ -1,0 +1,7 @@
+# The Phonon runtime: Rust, no PyTorch; the PyPI wheel runs on the CPU (aarch64, NEON).
+ptts==0.5.0
+numpy==2.5.3
+fastapi==0.142.2
+pydantic==2.13.5
+uvicorn[standard]==0.54.0
+huggingface_hub==2.4.0

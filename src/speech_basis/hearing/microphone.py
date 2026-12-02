@@ -1,0 +1,84 @@
+"""The microphone: 16-bit mono PCM at 16 kHz, read from PipeWire as it is recorded.
+
+Speech recognition and Silero VAD both want 16 kHz mono, so that is what is asked for; PipeWire converts
+from whatever the device records. PipeWire shares a microphone, so other programs can listen at the same time.
+"""
+
+import asyncio
+from collections.abc import Sequence
+
+from .. import pipewire
+from ..audio import HEARING_RATE as SAMPLE_RATE
+
+CHUNK_BYTES = 2 * SAMPLE_RATE * 32 // 1000  # 32 ms: one Silero window at a time, as it arrives
+LATENCY = "30ms"
+
+
+def pw_record(target: str | None = None) -> list[str]:
+    """The ``pw-record`` command for raw 16 kHz mono PCM on stdout, from ``target`` or the default input."""
+    command = ["pw-record", "--rate", str(SAMPLE_RATE), "--channels", "1", "--format", "s16"]
+    command += ["--latency", LATENCY]
+    if target:
+        command += ["--target", target]
+    return pipewire.guarded([*command, "-"])
+
+
+class Microphone:
+    """One PipeWire input, recording from `open` (or ``async with``) until `close`.
+
+    ``target`` is a PipeWire node name; with none, PipeWire's default input, found when it is opened (asking
+    PipeWire takes a moment, so it is asked off the event loop, and making a microphone opens nothing).
+    ``description`` is what to call it for people. ``command`` replaces ``pw-record``: anything that writes
+    16 kHz mono PCM to stdout, such as a test's recording.
+    """
+
+    def __init__(
+        self, target: str | None = None, description: str = "", command: Sequence[str] | None = None
+    ) -> None:
+        self.target, self.description = target, description or target or "the default microphone"
+        self._command = list(command) if command is not None else None
+        self._process: asyncio.subprocess.Process | None = None
+
+    async def __aenter__(self) -> "Microphone":
+        await self.open()
+        return self
+
+    async def __aexit__(self, *_) -> None:
+        await self.close()
+
+    async def open(self) -> None:
+        if self._process is None:
+            if self._command is None:
+                if self.target is None:
+                    await self._find_default()
+                self._command = pw_record(self.target)
+            try:
+                self._process = await asyncio.create_subprocess_exec(
+                    *self._command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
+                )
+            except FileNotFoundError as error:
+                raise RuntimeError(f"{self._command[0]} was not found: is PipeWire installed?") from error
+
+    async def _find_default(self) -> None:
+        """PipeWire's default input, and what PipeWire calls it for people."""
+        graph = await asyncio.to_thread(pipewire.nodes)
+        self.target = pipewire.default_source(graph)
+        if self.description == "the default microphone" and self.target:
+            self.description = pipewire.description(graph, self.target)
+
+    async def read(self) -> bytes:
+        """The next piece of the recording, as it arrives; b"" when the recording has ended."""
+        if self._process is None or self._process.stdout is None:
+            raise RuntimeError("Open the microphone first: async with microphone: ...")
+        return await self._process.stdout.read(CHUNK_BYTES)
+
+    async def close(self) -> None:
+        process, self._process = self._process, None
+        if process is not None and process.returncode is None:
+            process.kill()
+            await process.wait()
+
+
+def default_microphone() -> Microphone:
+    """PipeWire's default input, found and named as PipeWire names it once it is opened."""
+    return Microphone()

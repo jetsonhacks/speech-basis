@@ -1,0 +1,176 @@
+# The pipeline, step by step
+
+A spoken application does three things: it hears a person, decides what to say, and says it. Speech Basis
+does the first and the last. This page goes through every step in order: what it does, why it is where it
+is, and what it costs. The examples named here show each step on its own.
+
+```text
+HEARING   microphone -> echo cancellation -> voice activity -> speech recognition -> filled pauses removed
+                                                                                               |
+THINKING  your application decides what to say <-----------------------------------------------+
+          |
+SPEAKING  +-> sentences, cut as the text arrives -> normalization -> speech synthesis -> speaker
+```
+
+Hearing starts at the microphone. Audio is read through PipeWire, Linux's audio server, as 16-bit samples at
+16,000 a second: what both voice activity detection and speech recognition expect.
+
+## Echo cancellation: hear the room, not the speaker
+
+`echo_cancel.py` · example `echo_problem`
+
+With a loudspeaker, the microphone hears everything the speaker plays, and nothing in the audio says it is
+not a person. An application would hear itself, and could never be talked over. An acoustic echo canceller
+(AEC) knows what was played, because the speaker's audio passes through it, and subtracts its echo from what
+the microphone hears. `EchoCancellation` sets up PipeWire's own canceller between one microphone and one
+speaker for as long as it is open, and removes it afterwards.
+
+The echo does not have to be loud to matter. On the machine this was built on, a monitor's echo reached a
+directional microphone at -47 dBFS: too quiet for speech recognition to make out words, but voice activity
+detection still called it speech, which is enough to start an utterance or to interrupt a reply. Through the
+canceller it was -74.5 dBFS, and no longer speech. A headset needs no canceller: its microphone cannot hear
+its earpiece.
+
+## Voice activity detection: one utterance for each thing said
+
+`hearing/vad.py` · example `listen`
+
+Speech recognition wants one utterance at a time, from just before the first word to just after the last.
+Silero VAD, a small neural network, says how likely each 32 ms of audio is to be speech. Speech begins at the
+first likely window and ends after a stretch of silence (500 ms by default; 300 ms is quicker, and splits
+more sentences at a pause). The 300 ms before the first word are kept, so a soft first sound is not cut off,
+and anything with less than a quarter of a second of speech (a cough, a click) is let go.
+
+The end-of-utterance silence is the largest delay in hearing, and it is a trade: a shorter one answers
+sooner, and cuts people off when they pause to think.
+
+## Speech recognition: the utterance as text
+
+`hearing/asr.py` · example `transcribe`
+
+Each utterance is sent whole to Parakeet, NVIDIA's speech recognition model, running as a local server. It
+answers in about a tenth of a second. The server also turns away recordings too quiet to be speech, and the
+repeated nonsense a speech model can make of noise. The text comes back exactly as Parakeet wrote it, and is
+kept as it was (`heard.raw`): what follows works on a copy.
+
+## Filled pauses: "uh" and "um" out of the text
+
+`hearing/fillers.py` · example `fillers`
+
+Speech recognition is faithful, so its text keeps every hesitation. Left in, each one reaches whatever reads
+the line next: a command matcher misses "uh, stop", and a language model has to be told to ignore them.
+Taking them out of the text once, right where the line is heard, is a few lines of code, and nothing after
+needs to know. Words that look like pauses but mean something stay: "uh-huh" and "mm-hmm" mean yes, and "so"
+and "okay" carry meaning. A line of nothing but hesitation is not a line.
+
+## Unfinished lines: a pause mid-sentence
+
+`hearing/unfinished.py` · example `unfinished`
+
+People stop to think mid-sentence, and voice activity detection only hears the pause. Parakeet's punctuation
+tells the halves apart: it ends a whole sentence with ".", "?" or "!", and leaves a trailing-off one open.
+An open line waits 800 ms from its last word for the rest; if the person goes on, the two utterances are
+recognized again as one line. A finished line never waits, so the cost is only for open ones, at most the
+full wait. `Hearing(..., wait_for_rest_ms=0)` turns it off.
+
+## The wake word: called by name
+
+`hearing/wake.py` · example `wake_word` · tool `tools/wake_names.py`
+
+An application that should answer only when called needs a wake word. There is no keyword model for it:
+speech recognition already writes down everything said, so finding a name is a text stage, like taking out
+filled pauses, and it runs on the cleaned line. `Hearing(..., wake=WakeWord("Juniper"))` marks each line
+`addressed` or not, with its `prompt`: what follows the name ("" for the name alone).
+
+The name must come among the first four words of the line, with nothing before it but lead-ins ("so",
+"hey", "okay", "well", ...) or the end of a sentence. Words are what spaces separate, so in "Okay, so, hey,
+Juniper, dance." the name is the fourth word and the line is addressed; one more lead-in and it is not.
+"I told Juniper about it" and "Where is Juniper?" are not addressed: the name is there, but not said to it.
+A sentence before the name is allowed ("Thank you. Juniper, ..."), because recognition often writes a sound
+in the room as a short sentence of its own. The lead-ins are English.
+
+Hearing never drops a line that was not addressed: whether one must be is the application's, and so are
+waiting for the name, and when to wait for it again. While it must, the application sets
+`hearing.wake_required`, so a line that was not addressed is never held as unfinished, and "Juniper, ..."
+always begins a line of its own. The match is forgiving about spelling; [setup](setup.md#tuning-the-wake-word)
+explains why that matters, and how to find the spellings a speech recognition model uses.
+
+Everything so far is `Hearing`: an async iterator of lines, each with its raw and clean text and its timings.
+It also watches the microphone, and reports one that is muted, or reopens one that has stopped delivering.
+
+## The application
+
+What to say is the application's: a language model, a few rules (example `respond`), a script, or the line
+itself (example `repeat`). Speech Basis has no opinion about it, and no model client. The application can
+write as people write ("It's 10:30 a.m."): making that sayable is speaking's job.
+
+## Sentences: the unit of speaking
+
+`speaking/sentences.py` · example `sentences`
+
+An application's text often arrives a few words at a time, as a language model writes it. Waiting for all of
+it means silence for as long as the writing takes. Speaking cuts the text into sentences as it arrives and
+speaks each as soon as it is whole. The sentence is the right unit for three reasons: it is the smallest
+piece that can be spoken naturally, the normalizer needs a whole one for context ("4" + "2°C" is one
+number), and the speech model makes one at a time. A full stop does not always end a sentence: "3.5",
+"e.g.", "Dr." and "U.S." do not.
+
+## Normalization: written as it is said
+
+`speaking/normalize.py`, `context.py`, `numbers.py` · example `normalize`
+
+A speech model says words well and symbols badly. Normalizing rewrites each sentence the way it is said
+before the model sees it: "$3.50 at 10:30 on 11/26/2026" becomes "three dollars and fifty cents at ten thirty
+on November twenty sixth, twenty twenty six". It runs in named stages, in an order that matters: first the
+rewrites a rule-based normalizer would misread (phone numbers, addresses, versions, "24.6 W"), then normt2s
+for numbers, dates, times, money and units, then tidying for what Phonon says badly (it garbles
+"twenty-ninth", and mumbles "a m"). `Pipeline.trace` shows what each stage changed. An application adds the
+names and terms of its own subject as a stage of its own (`phonon(words=[...])`). Only what is sent to the
+speech model changes; the text as written is kept, and shown.
+
+## Speech synthesis and the speaker
+
+`speaking/tts.py`, `speaker.py`, `speaking.py` · examples `speak`, `repeat`
+
+Phonon, a small speech model running on the CPU, makes speech 80 ms at a time and sends each piece as it is
+made, so a sentence's first sound plays long before its last is made. Phonon starts on the next sentence as
+soon as the one before it is made, so it stays ahead of the speaker. The speaker writes only a quarter of a
+second ahead of the clock, so it can stop almost at once.
+
+Each sentence Phonon makes begins with a click (its decoder starting) and a moment of quiet, and ends with
+two thirds of a second of silence. Played as made, a reply pops at its start and pauses most of a second
+between sentences. So the Phonon client trims each sentence's edges: the quiet before the first sound goes,
+click and all, but for 50 ms, and a fifth of a second of the silence after the last is kept, about the pause
+a person makes. It also gathers 200 ms of sound before any plays, so the speaker does not run dry between
+Phonon's first two pieces. Changes of level, when barge-in lowers the voice, are a 10 ms ramp: a step is a
+click.
+
+`Speaking.say` puts these together and returns a `Spoken`: each sentence as given and as spoken, and when.
+
+## Barge-in: talking over it
+
+`hearing/barge_in.py` · example `barge_in`
+
+People interrupt. With `say(text, barge_in=True)`, hearing listens while the application speaks. When
+someone may be talking, the application lowers its voice; once they clearly are (160 ms of speech), it stops,
+and what they said, from just before their first word, is hearing's next line. A cough or a stray word that
+falls quiet within 64 ms lets the voice come back up. `Spoken` says how much of each sentence was heard
+(`heard_text`): a conversation's history should keep what the person heard, not what was planned. Barge-in
+needs echo cancellation, or the application's own voice would interrupt it.
+
+## What it costs in time
+
+Measured on a Jetson AGX Thor with `tools/latency.py` (medians):
+
+| From | To | Time |
+|---|---|---|
+| The end of speech | the line is ready, at a 300 ms end silence | 419 ms |
+| The end of speech | the line is ready, at a 500 ms end silence | 611 ms |
+| A whole sentence ready | its first speech | 129 ms |
+
+Speaking's time is Phonon making its first 200 ms of speech. Before the edges were trimmed, the first audio
+went out in 35-41 ms, but it was the quiet before the speech, which came 0.1-0.2 s later. Most of hearing's
+time is the end-of-utterance silence; recognition is about a tenth of a second. Whatever
+the application takes comes between the two. Speaking the first sentence while the rest is still written is
+what keeps a long reply from feeling slow: in example `sentences`, the first sound comes after 1.4 s instead
+of 5.2 s.

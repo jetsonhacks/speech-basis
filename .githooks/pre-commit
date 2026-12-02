@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+exec uv run --frozen --no-sync python tools/precommit.py

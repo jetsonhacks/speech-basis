@@ -1,0 +1,69 @@
+{"line": "What time is it?", "expect": [["date_and_time"]]}
+{"line": "Do you have the time?", "expect": [["date_and_time"]]}
+{"line": "How late is it?", "expect": [["date_and_time"]]}
+{"line": "What's the time right now?", "expect": [["date_and_time"]]}
+{"line": "Is it past noon yet?", "expect": [["date_and_time"]]}
+{"line": "Tell me the time, please.", "expect": [["date_and_time"]]}
+{"line": "What's today's date?", "expect": [["date_and_time"]]}
+{"line": "What day is it today?", "expect": [["date_and_time"]]}
+{"line": "What's the date?", "expect": [["date_and_time"]]}
+{"line": "Is today Monday?", "expect": [["date_and_time"]]}
+{"line": "What month is it?", "expect": [["date_and_time"]]}
+{"line": "What year is it?", "expect": [["date_and_time"]]}
+{"line": "What date is next Wednesday?", "expect": [["date_and_time"]]}
+{"line": "How many days until Christmas?", "expect": [["date_and_time"]]}
+{"line": "What was the date last Monday?", "expect": [["date_and_time"]]}
+{"line": "What day of the week is New Year's Day?", "expect": [["date_and_time"]]}
+{"line": "What's the weather like?", "expect": [["weather"]], "arguments": {}}
+{"line": "Is it going to rain today?", "expect": [["weather"]], "arguments": {}}
+{"line": "Do I need a jacket today?", "expect": [["weather"]], "arguments": {}}
+{"line": "How cold is it outside?", "expect": [["weather"]], "arguments": {}}
+{"line": "What's the forecast for the weekend?", "expect": [["weather"], ["date_and_time", "weather"]], "arguments": {}}
+{"line": "What's the weather in Paris?", "expect": [["weather"]], "arguments": {"place": "paris"}}
+{"line": "Will it snow in Denver tomorrow?", "expect": [["weather"], ["date_and_time", "weather"]], "arguments": {"place": "denver"}}
+{"line": "How hot is it in Phoenix, Arizona?", "expect": [["weather"]], "arguments": {"place": "phoenix"}}
+{"line": "Is it raining in London right now?", "expect": [["weather"]], "arguments": {"place": "london"}}
+{"line": "What's the forecast for Tokyo this week?", "expect": [["weather"]], "arguments": {"place": "tokyo"}}
+{"line": "Should I bring an umbrella to Seattle on Saturday?", "expect": [["weather"], ["date_and_time", "weather"]], "arguments": {"place": "seattle"}}
+{"line": "What Jetson is this?", "expect": [["jetson_device"], ["jetson_health"]]}
+{"line": "Which version of L4T are you running?", "expect": [["jetson_device"]]}
+{"line": "What power mode are you in?", "expect": [["jetson_device"], ["jetson_health"]]}
+{"line": "How long have you been running?", "expect": [["jetson_device"]]}
+{"line": "How hot is the GPU?", "expect": [["jetson_health"]]}
+{"line": "What's the CPU temperature?", "expect": [["jetson_health"]]}
+{"line": "How full is the disk?", "expect": [["jetson_health"]]}
+{"line": "Are you running hot?", "expect": [["jetson_health"]]}
+{"line": "How much memory is free?", "expect": [["jetson_memory"], ["jetson_health"]]}
+{"line": "What's using the most memory?", "expect": [["jetson_memory"]]}
+{"line": "How much RAM do you have?", "expect": [["jetson_memory"], ["jetson_health"], ["jetson_device"]]}
+{"line": "What day is it, and what's the weather tomorrow?", "expect": [["date_and_time", "weather"], ["weather"]]}
+{"line": "Why is the sky blue?", "expect": [[]]}
+{"line": "Tell me a joke.", "expect": [[]], "answer": true}
+{"line": "What's the capital of Japan?", "expect": [[]]}
+{"line": "Who invented the telephone?", "expect": [[]]}
+{"line": "How many days are in a leap year?", "expect": [[]]}
+{"line": "What time does a bakery usually open?", "expect": [[]]}
+{"line": "How does a GPU work?", "expect": [[]]}
+{"line": "What causes thunderstorms?", "expect": [[]]}
+{"line": "What's your favorite season?", "expect": [[]]}
+{"line": "What's seventeen times twenty-four?", "expect": [["calculate"]]}
+{"line": "What is 15 percent of 80?", "expect": [["calculate"]]}
+{"line": "What's the square root of 144?", "expect": [["calculate"]]}
+{"line": "What's 3.5 times 1.08?", "expect": [["calculate"]]}
+{"line": "If we split an 86 dollar bill four ways, how much is each share?", "expect": [["calculate"]]}
+{"line": "What's 2 to the power of 16?", "expect": [["calculate"]]}
+{"line": "How many kilometers is 100 miles?", "expect": [["convert_units"]]}
+{"line": "What's 72 Fahrenheit in Celsius?", "expect": [["convert_units"]]}
+{"line": "How many grams are in 8 ounces?", "expect": [["convert_units"]]}
+{"line": "Convert 5 feet to centimeters.", "expect": [["convert_units"]]}
+{"line": "How many cups are in a liter?", "expect": [["convert_units"]]}
+{"line": "What's 60 miles per hour in kilometers per hour?", "expect": [["convert_units"]]}
+{"line": "What is a kilometer?", "expect": [[]]}
+{"line": "Who invented algebra?", "expect": [[]]}
+{"line": "How many legs does a spider have?", "expect": [[]]}
+{"line": "Tell me a story.", "expect": [[]], "answer": true}
+{"line": "Write a short poem about the sea.", "expect": [[]], "answer": true}
+{"line": "What should I name my cat?", "expect": [[]], "answer": true}
+{"line": "How hot is the Judson?", "expect": [["jetson_health"]]}
+{"line": "What's the whether like?", "expect": [["weather"]], "arguments": {}}
+{"line": "How much memory does the Jets in have free?", "expect": [["jetson_memory"], ["jetson_health"]]}

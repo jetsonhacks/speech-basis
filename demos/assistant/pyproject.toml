@@ -1,0 +1,38 @@
+[project]
+name = "speech-basis-assistant"
+version = "0.1.0"
+description = "A spoken assistant built on Speech Basis, with a local language model."
+requires-python = ">=3.12"
+# The library, with what its hearing and speaking need; httpx for the chat client.
+dependencies = ["speech-basis[vad,english]", "httpx>=0.28,<1", "pint>=0.24,<1"]  # pint: unit conversion
+
+[tool.uv]
+package = false  # an application, run in place: uv run python -m assistant
+
+[tool.uv.sources]
+# The library in this repository, used as an outside program uses it.
+speech-basis = { path = "../..", editable = true }
+
+[dependency-groups]
+dev = [
+    "pyright>=1.1.400,<2",
+    "pytest>=8,<10",
+    "pytest-asyncio>=1,<2",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+extend = "../../pyproject.toml"  # the repository's own rules
+
+[tool.ruff.lint.isort]
+known-first-party = ["assistant"]
+
+[tool.pyright]
+include = ["assistant"]  # as for the library: its code, not its tests
+exclude = [".venv"]
+pythonVersion = "3.12"

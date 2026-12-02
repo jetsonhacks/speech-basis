@@ -1,0 +1,167 @@
+"""The speaker: PCM written to a PipeWire output, a short lead ahead of the clock, so it can stop at once.
+
+Audio is written to ``pw-play``, PipeWire's player, as raw 16-bit mono PCM at 24 kHz; PipeWire converts it
+to whatever the device plays. Writing everything at once would be simplest, but then nothing could stop it:
+whatever had been written would play out. So the speaker writes only `LEAD_SECONDS` ahead of the clock, a
+piece at a time, and `stop` silences it after at most that lead and PipeWire's own short buffer.
+
+When the audio runs out before the next piece arrives (synthesis fell behind), the speaker has a gap: it is
+counted in `underruns`, and the clock starts again when audio resumes, so the lead stays the same.
+
+`gain` lowers the level of what is written from now on (1 is full): heard a lead later. Speaking ducks to it
+while someone may be talking over it. A change of level is a 10 ms ramp, not a step: a step mid-waveform is
+a click.
+"""
+
+import asyncio
+import time
+from collections.abc import Callable, Sequence
+
+import numpy as np
+
+from .. import pipewire
+from ..audio import SPEAKING_RATE as SAMPLE_RATE
+
+BYTES_PER_SECOND = SAMPLE_RATE * 2  # 16-bit mono
+LEAD_SECONDS = 0.25  # written ahead of the clock: what stop can still let through
+LATENCY = "30ms"  # PipeWire's buffer for the stream: short, so stop is quick
+RAMP = SAMPLE_RATE // 100  # 10 ms from one gain to the next
+
+
+def pw_play(target: str | None = None) -> list[str]:
+    """The ``pw-play`` command for raw 24 kHz mono PCM from stdin, to ``target`` or the default output."""
+    command = ["pw-play", "--rate", str(SAMPLE_RATE), "--channels", "1", "--format", "s16"]
+    command += ["--latency", LATENCY, "--media-role", "Communication"]
+    if target:
+        command += ["--target", target]
+    return pipewire.guarded([*command, "-"])
+
+
+class Speaker:
+    """One PipeWire output, opened by `open` (or ``async with``) and kept open between sentences.
+
+    `write` waits, as it must, to stay a lead ahead of the clock; `stop` drops what is still to be heard;
+    `finish` waits until what was written has played. One task writes at a time.
+    """
+
+    def __init__(
+        self,
+        target: str | None = None,
+        command: Sequence[str] | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.target = target
+        self._command = list(command) if command is not None else pw_play(target)
+        self._clock = clock
+        self._process: asyncio.subprocess.Process | None = None
+        self._began: float | None = None  # when the current stretch of audio began to play
+        self._written = 0.0  # seconds written since then
+        self.underruns = 0  # gaps: the audio ran out before more came
+        self.underrun_seconds = 0.0
+        self.gain = 1.0  # the level of what is written from now on
+        self._level = 1.0  # the gain the last piece ended at
+
+    async def __aenter__(self) -> "Speaker":
+        await self.open()
+        return self
+
+    async def __aexit__(self, *_) -> None:
+        await self.close()
+
+    async def open(self) -> None:
+        """Start the player process, if it is not running."""
+        if self._process is None or self._process.returncode is not None:
+            try:
+                self._process = await asyncio.create_subprocess_exec(
+                    *self._command, stdin=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
+                )
+            except FileNotFoundError as error:
+                raise RuntimeError(f"{self._command[0]} was not found: is PipeWire installed?") from error
+        self._began, self._written = None, 0.0
+        self._level = self.gain  # a new stream starts at the level asked for, with nothing to ramp from
+
+    async def write(self, pcm: bytes) -> None:
+        """Play ``pcm`` (16-bit mono, 24 kHz) after what was written before it, in pieces half a lead long."""
+        piece = round(LEAD_SECONDS / 2 * SAMPLE_RATE) * 2
+        for start in range(0, len(pcm), piece):
+            await self._write_piece(pcm[start : start + piece])
+
+    async def _write_piece(self, piece: bytes) -> None:
+        if self._process is None:
+            await self.open()
+        now = self._clock()
+        if self._began is None:
+            self._began = now
+        elif now > self._began + self._written:  # the audio ran out: a gap, then the clock starts again
+            self.underruns += 1
+            self.underrun_seconds += now - self._began - self._written
+            self._began = now - self._written
+        ahead = self._began + self._written - now
+        if ahead > LEAD_SECONDS:
+            await asyncio.sleep(ahead - LEAD_SECONDS)
+        process = self._process
+        assert process is not None and process.stdin is not None  # opened above, with stdin a pipe
+        if self.gain != 1.0 or self._level != 1.0:
+            piece = self._at_gain(piece)
+        try:
+            process.stdin.write(piece)
+            await process.stdin.drain()
+        except (BrokenPipeError, ConnectionResetError) as error:
+            raise RuntimeError("The speaker's player stopped; is the output device still there?") from error
+        self._written += len(piece) / BYTES_PER_SECOND
+
+    def _at_gain(self, piece: bytes) -> bytes:
+        """``piece`` at `gain`, ramped to it from the level the last piece ended at."""
+        samples = np.frombuffer(piece, "<i2").astype(np.float32)
+        levels = np.full(len(samples), self.gain, np.float32)
+        n = min(RAMP, len(samples))
+        levels[:n] = np.linspace(self._level, self.gain, n, dtype=np.float32)
+        self._level = self.gain
+        return (samples * levels).astype("<i2").tobytes()
+
+    @property
+    def written_seconds(self) -> float:
+        """How much has been written since the current stretch of audio began."""
+        return self._written
+
+    @property
+    def played_seconds(self) -> float:
+        """How much of what was written has played by now, by the clock."""
+        if self._began is None:
+            return 0.0
+        return max(0.0, min(self._written, self._clock() - self._began))
+
+    async def finish(self) -> None:
+        """Wait until everything written has played (by the clock, as the device's own delay is unknown)."""
+        if self._began is not None:
+            left = self._began + self._written - self._clock()
+            if left > 0:
+                await asyncio.sleep(left)
+        self._began, self._written = None, 0.0
+
+    async def stop(self) -> None:
+        """Silence the speaker now: the player, and what it still held, are dropped; the next write reopens
+        it."""
+        process, self._process = self._process, None
+        self._began, self._written = None, 0.0
+        if process is not None and process.returncode is None:
+            process.kill()
+            await process.wait()
+
+    async def close(self) -> None:
+        """Let what was written play, then close the player."""
+        await self.finish()
+        process, self._process = self._process, None
+        if process is not None and process.returncode is None:
+            if process.stdin is not None:
+                process.stdin.close()
+            try:
+                await asyncio.wait_for(process.wait(), timeout=2.0)
+            except TimeoutError:
+                process.kill()
+                await process.wait()
+
+
+def default_speaker() -> Speaker:
+    """The speaker to use: PipeWire's default output."""
+    return Speaker()

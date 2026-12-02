@@ -1,0 +1,62 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "speech-basis"
+version = "0.2.0.dev0"
+description = "Hearing and speaking for spoken applications: Silero VAD, Parakeet ASR, Phonon TTS, PipeWire."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+# NumPy holds audio samples; httpx streams HTTP to the speech servers.
+dependencies = ["numpy>=2.2.5,<3", "httpx>=0.28,<1"]
+
+[project.optional-dependencies]
+vad = ["onnxruntime>=1.20,<2"]
+english = ["normt2s==0.7.0"]
+
+[dependency-groups]
+# The extras' packages are here too, so that in a checkout the tests cover every module and the examples run
+# with a plain `uv run`; a test checks that the core import never needs them.
+dev = [
+    "pytest>=8,<10",
+    "pytest-asyncio>=1,<2",
+    "ruff>=0.16.2,<0.17",
+    "normt2s==0.7.0",
+    "onnxruntime>=1.20,<2",
+    "pyright>=1.1.400,<2",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/speech_basis"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/src", "/tests", "/tools", "/examples", "/setups", "/docs", "/.githooks",
+    "/pyproject.toml", "/uv.lock", "/README.md", "/LICENSE", "/AGENTS.md",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "--import-mode=importlib -m 'not models and not device'"
+markers = [
+    "models: starts the real speech servers with the setup scripts",
+    "device: needs a real microphone and speaker; Jim runs these",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "E501", "F", "I", "UP"]  # E501: the 110-character lines AGENTS.md asks for
+
+[tool.pyright]
+include = ["src", "examples", "tools"]
+exclude = ["**/.venv", "demos"]  # setups/ and the assistant run in environments of their own
+pythonVersion = "3.12"
