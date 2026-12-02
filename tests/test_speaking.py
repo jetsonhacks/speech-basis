@@ -143,6 +143,30 @@ async def test_cancelling_say_silences_the_speaker():
     assert len(speaker.written) < 8
 
 
+class SlowToStopTTS(FakeTTS):
+    """Takes 0.3 s to clean up when it is stopped, as asking Phonon to stop can."""
+
+    async def stream(self, text: str):
+        try:
+            for _ in range(100):
+                await asyncio.sleep(0.01)
+                yield bytes(round(0.1 * BYTES_PER_SECOND))
+        finally:
+            await asyncio.sleep(0.3)
+
+
+async def test_a_slow_cleanup_does_not_keep_the_old_speech_playing():
+    speaker, stopped_at = FakeSpeaker(), []
+    speaker.stop = lambda: stopped_at.append(time.monotonic()) or asyncio.sleep(0)
+    saying = asyncio.create_task(speaking(SlowToStopTTS(), speaker).say("A long sentence."))
+    await asyncio.sleep(0.1)
+    cancelled_at = time.monotonic()
+    saying.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await saying
+    assert stopped_at[0] - cancelled_at < 0.1  # silenced at once, not after the 0.3 s cleanup
+
+
 async def test_english_normalization_is_the_default():
     spoken = await Speaking(FakeSpeaker(), FakeTTS()).say("It costs $3.50.")
     assert spoken.sentences[0].said == "It costs three dollars and fifty cents."
