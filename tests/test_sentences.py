@@ -2,7 +2,7 @@
 
 import pytest
 
-from speech_basis.speaking.sentences import SentenceBuffer
+from speech_basis.speaking.sentences import MAX_CHARS, SentenceBuffer
 
 
 def stream(text, size=3):
@@ -67,3 +67,15 @@ def test_initials_and_dotted_words_still_wait_after_the_number_rule():
 def test_an_address_or_a_date_is_not_cut_at_its_abbreviations():
     text = "Our office is at 1600 Elm St., Apt. 12B. It opened on Jan. 3, ext. 12. "
     assert stream(text) == (["Our office is at 1600 Elm St., Apt. 12B.", "It opened on Jan. 3, ext. 12."], "")
+
+
+def test_text_that_runs_on_is_said_in_parts_cut_at_a_comma_else_a_space():
+    clause = "and then the long road went on past the river and the hills, "
+    sentences, rest = stream(clause * 12 + "until the end.", size=4)
+    assert sentences and all(len(sentence) <= MAX_CHARS for sentence in sentences)
+    assert all(sentence.endswith(",") for sentence in sentences)
+    assert " ".join([*sentences, rest]) == (clause * 12).strip() + " until the end."
+    words = "word " * 200
+    sentences, rest = stream(words, size=7)
+    assert all(len(sentence) <= MAX_CHARS and not sentence.endswith("wor") for sentence in sentences)
+    assert " ".join([*sentences, rest]).split() == words.split()

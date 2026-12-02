@@ -114,7 +114,8 @@ it means silence for as long as the writing takes. Speaking cuts the text into s
 speaks each as soon as it is whole. The sentence is the right unit for three reasons: it is the smallest
 piece that can be spoken naturally, the normalizer needs a whole one for context ("4" + "2°C" is one
 number), and the speech model makes one at a time. A full stop does not always end a sentence: "3.5",
-"e.g.", "Dr." and "U.S." do not.
+"e.g.", "Dr." and "U.S." do not. Text that runs on for 300 characters with no ending is not held back until
+it ends: it is cut at a comma, or else a space, and said in parts.
 
 ## Normalization: written as it is said
 

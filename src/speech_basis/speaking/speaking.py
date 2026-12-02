@@ -34,6 +34,7 @@ if TYPE_CHECKING:  # hearing is a type here only: speaking never makes one
 
 MAX_QUEUED_SECONDS = 120  # how far synthesis may run ahead of the speaker, at most
 PIECES_PER_SECOND = 1 / 0.08  # Phonon's frames are 80 ms
+MAX_QUEUED_SENTENCES = 16  # cut but not yet synthesized: past this, the text's source waits
 
 
 @dataclass
@@ -143,7 +144,7 @@ class Speaking:
         listening = self._listener() if barge_in else None
         spoken = Spoken(started_at=self._clock())
         underruns = self.speaker.underruns
-        sentences: asyncio.Queue[Sentence | None] = asyncio.Queue()
+        sentences: asyncio.Queue[Sentence | None] = asyncio.Queue(maxsize=MAX_QUEUED_SENTENCES)
         audio: asyncio.Queue[tuple[Sentence, bytes] | None] = asyncio.Queue(
             maxsize=round(MAX_QUEUED_SECONDS * PIECES_PER_SECOND)
         )
