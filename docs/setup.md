@@ -127,5 +127,7 @@ every time.
 | `[microphone muted: exact zeros ...; PipeWire: muted]` | The microphone is muted, or its volume is at zero, in PipeWire. Nothing is changed for you. |
 | `[microphone zeros: suspected stall ...; reopening the stream]` | The microphone sent only exact zeros, which real silence never does. It is reopened once. |
 | `[microphone zeros: stalled ...]` | It stalled again right after reopening: the device itself. Unplug it and plug it in again. |
+| `[microphone no data ...; reopening the stream]` | The microphone delivered nothing, or its stream ended (unplugged, say). It is reopened, at most twice in ten minutes. |
+| `MicrophoneStopped: The recording from ... stopped` | Its stream ended and reopening did not bring it back. Check that it is connected, then start again. |
 | `The echo canceller did not come up within 8 s: ...` | PipeWire's echo-cancel module or its WebRTC canceller is missing, or a device was unplugged. |
 | It hears itself | Echo cancellation is not in use, or the speaker is not the one it was set up with. |

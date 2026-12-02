@@ -3,10 +3,14 @@ stalls again is reported, not retried."""
 
 import asyncio
 
+import pytest
+
 from speech_basis.hearing import health as mic_health
+from speech_basis.hearing import microphone as microphone_module
 from speech_basis.hearing.asr import Transcript
 from speech_basis.hearing.health import CONFIRMED, MUTED, NO_DATA, OK, SUSPECTED, MicHealth, _volumes
 from speech_basis.hearing.hearing import Hearing
+from speech_basis.hearing.microphone import Microphone, MicrophoneStopped
 
 
 class Clock:
@@ -172,3 +176,70 @@ async def test_hearing_reopens_a_stalled_microphone_and_hears_the_new_stream():
     assert reports[:2] == [SUSPECTED, SUSPECTED]  # the stall, then the reopening it brings about
     assert OK in reports  # samples again
     assert lines == ["Hello there."]
+
+
+class StoppingMicrophone:
+    """PipeWire's recording ends by itself on its first ``stops`` openings; then a line, and the end."""
+
+    def __init__(self, line: bytes, stops: int) -> None:
+        self.line, self.stops, self.openings, self.audio, self.at = line, stops, 0, b"", 0
+
+    async def open(self):
+        self.openings += 1
+        self.audio, self.at = SILENCE * 10 + self.line + SILENCE * 40, 0
+
+    async def close(self):
+        pass
+
+    async def read(self) -> bytes:
+        await asyncio.sleep(0.03)
+        if self.openings <= self.stops:
+            raise MicrophoneStopped("The recording stopped.")
+        piece, self.at = self.audio[self.at : self.at + 960], self.at + 960
+        return piece
+
+
+async def hear_stopping(microphone, monkeypatch, watch_health=True) -> list[str]:
+    from tests.test_hearing import FakeVAD, Lines
+
+    class Asr(Lines):
+        async def transcribe(self, pcm):
+            return Transcript("Hello there.", 1.0)
+
+    monkeypatch.setattr(mic_health, "NO_DATA_SECONDS", 0.3)  # seconds, not minutes, before each reopening
+    monkeypatch.setattr(mic_health, "CONFIRM_WITHIN_SECONDS", 0.5)
+    async with Hearing(microphone, FakeVAD(), Asr(), watch_health=watch_health) as hearing:
+        return [heard.text async for heard in hearing]
+
+
+async def test_a_microphone_that_stops_is_reopened_and_heard_again(monkeypatch):
+    from tests.test_hearing import tone
+
+    microphone = StoppingMicrophone(tone(0.4), stops=1)
+    assert await hear_stopping(microphone, monkeypatch) == ["Hello there."]
+    assert microphone.openings == 2
+
+
+async def test_a_microphone_that_does_not_come_back_ends_hearing_with_why(monkeypatch):
+    microphone = StoppingMicrophone(b"", stops=99)
+    with pytest.raises(MicrophoneStopped):
+        await hear_stopping(microphone, monkeypatch)
+    assert microphone.openings == 1 + mic_health.MAX_RESTARTS
+
+
+async def test_without_the_health_watch_a_microphone_that_stops_ends_hearing_at_once(monkeypatch):
+    microphone = StoppingMicrophone(b"", stops=99)
+    with pytest.raises(MicrophoneStopped):
+        await asyncio.wait_for(hear_stopping(microphone, monkeypatch, watch_health=False), 1.0)
+    assert microphone.openings == 1
+
+
+async def test_pipewire_s_recording_ending_is_a_stop_but_a_given_recording_s_is_its_end(monkeypatch):
+    monkeypatch.setattr(microphone_module, "pw_record", lambda target: ["true"])  # ends at once
+    live = Microphone(target="a microphone")
+    async with live:
+        with pytest.raises(MicrophoneStopped):
+            while await live.read():
+                pass
+    async with Microphone(command=["true"]) as recording:
+        assert await recording.read() == b""

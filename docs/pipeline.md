@@ -96,7 +96,8 @@ always begins a line of its own. The match is forgiving about spelling; [setup](
 explains why that matters, and how to find the spellings a speech recognition model uses.
 
 Everything so far is `Hearing`: an async iterator of lines, each with its raw and clean text and its timings.
-It also watches the microphone, and reports one that is muted, or reopens one that has stopped delivering.
+It also watches the microphone, and reports one that is muted, or reopens one that has stopped delivering
+or whose stream has ended (unplugged, say); one that does not come back ends hearing with `MicrophoneStopped`.
 
 ## The application
 

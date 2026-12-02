@@ -2,6 +2,10 @@
 
 Speech recognition and Silero VAD both want 16 kHz mono, so that is what is asked for; PipeWire converts
 from whatever the device records. PipeWire shares a microphone, so other programs can listen at the same time.
+
+A recording given as ``command`` ends, and `read` says so with b"". PipeWire's own recording never ends while
+it is open, so if it does (the device was unplugged, or PipeWire restarted), `read` raises
+`MicrophoneStopped`, and hearing can open it again.
 """
 
 import asyncio
@@ -12,6 +16,10 @@ from ..audio import HEARING_RATE as SAMPLE_RATE
 
 CHUNK_BYTES = 2 * SAMPLE_RATE * 32 // 1000  # 32 ms: one Silero window at a time, as it arrives
 LATENCY = "30ms"
+
+
+class MicrophoneStopped(Exception):
+    """PipeWire's recording ended while the microphone was open."""
 
 
 def pw_record(target: str | None = None) -> list[str]:
@@ -37,6 +45,7 @@ class Microphone:
     ) -> None:
         self.target, self.description = target, description or target or "the default microphone"
         self._command = list(command) if command is not None else None
+        self._live = command is None  # PipeWire's recording: it ends only if something went wrong
         self._process: asyncio.subprocess.Process | None = None
 
     async def __aenter__(self) -> "Microphone":
@@ -67,10 +76,15 @@ class Microphone:
             self.description = pipewire.description(graph, self.target)
 
     async def read(self) -> bytes:
-        """The next piece of the recording, as it arrives; b"" when the recording has ended."""
-        if self._process is None or self._process.stdout is None:
+        """The next piece of the recording, as it arrives; b"" when the recording has ended, or the microphone
+        was closed. Raises `MicrophoneStopped` if PipeWire's recording ended by itself."""
+        process = self._process
+        if process is None or process.stdout is None:
             raise RuntimeError("Open the microphone first: async with microphone: ...")
-        return await self._process.stdout.read(CHUNK_BYTES)
+        pcm = await process.stdout.read(CHUNK_BYTES)
+        if not pcm and self._live and self._process is process:  # not closed by `close`
+            raise MicrophoneStopped(f"The recording from {self.description} stopped; is it still connected?")
+        return pcm
 
     async def close(self) -> None:
         process, self._process = self._process, None
