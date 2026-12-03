@@ -160,6 +160,17 @@ falls quiet within 64 ms lets the voice come back up. `Spoken` says how much of 
 (`heard_text`): a conversation's history should keep what the person heard, not what was planned. Barge-in
 needs echo cancellation, or the application's own voice would interrupt it.
 
+## Recording a conversation
+
+`recording.py` · option `--record` on `repeat`, `respond`, `barge_in` and the assistant
+
+To show a conversation later, `Recording(path, microphone, speaker)` writes it to a stereo WAV as it
+happens: the person on the left, as hearing received them (after echo cancellation, so the application's
+voice is not there a second time), and the application on the right, as the speaker played it, quieter
+where it ducked and cut off where it was interrupted. It records at the devices, from the same audio
+hearing and speaking use, so it adds no stream of its own, and it writes as it goes, so a long recording
+holds little in memory and Ctrl-C still leaves a whole file.
+
 ## What it costs in time
 
 Measured on a Jetson AGX Thor with `tools/latency.py` (medians):

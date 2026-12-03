@@ -35,6 +35,10 @@ dim. `NO_COLOR=1` turns the colors off.
 `--microphone` and `--speaker` choose devices by part of their name (`--speaker displayport`). It listens
 and speaks through echo cancellation, so a loudspeaker works as well as a headset.
 
+`--record demo.wav` records the conversation, for a demonstration or a video, as steps one and two run: a
+stereo WAV with you on the left, as the microphone heard you, and the assistant on the right, as the
+speaker played it, cut off where you talked over it.
+
 ## What it shows
 
 - **The reply is spoken while it is written.** The model's text streams in a few words at a time; speaking

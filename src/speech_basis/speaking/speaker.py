@@ -16,11 +16,15 @@ a click.
 import asyncio
 import time
 from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from .. import pipewire
 from ..audio import SPEAKING_RATE as SAMPLE_RATE
+
+if TYPE_CHECKING:
+    from ..recording import Recording
 
 BYTES_PER_SECOND = SAMPLE_RATE * 2  # 16-bit mono
 LEAD_SECONDS = 0.25  # written ahead of the clock: what stop can still let through
@@ -58,6 +62,7 @@ class Speaker:
         self._written = 0.0  # seconds written since then
         self.underruns = 0  # gaps: the audio ran out before more came
         self.underrun_seconds = 0.0
+        self.recording: Recording | None = None  # set by a `Recording` while it records
         self.gain = 1.0  # the level of what is written from now on
         self._level = 1.0  # the gain the last piece ended at
 
@@ -108,6 +113,8 @@ class Speaker:
             await process.stdin.drain()
         except (BrokenPipeError, ConnectionResetError) as error:
             raise RuntimeError("The speaker's player stopped; is the output device still there?") from error
+        if self.recording is not None:
+            self.recording.played(piece, self._began + self._written)
         self._written += len(piece) / BYTES_PER_SECOND
 
     def _at_gain(self, piece: bytes) -> bytes:
@@ -142,6 +149,8 @@ class Speaker:
     async def stop(self) -> None:
         """Silence the speaker now: the player, and what it still held, are dropped; the next write reopens
         it."""
+        if self.recording is not None:
+            self.recording.silenced(self._clock())
         process, self._process = self._process, None
         self._began, self._written = None, 0.0
         if process is not None and process.returncode is None:

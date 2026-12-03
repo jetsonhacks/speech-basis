@@ -10,9 +10,13 @@ it is open, so if it does (the device was unplugged, or PipeWire restarted), `re
 
 import asyncio
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from .. import pipewire
 from ..audio import HEARING_RATE as SAMPLE_RATE
+
+if TYPE_CHECKING:
+    from ..recording import Recording
 
 CHUNK_BYTES = 2 * SAMPLE_RATE * 32 // 1000  # 32 ms: one Silero window at a time, as it arrives
 LATENCY = "30ms"
@@ -46,6 +50,7 @@ class Microphone:
         self.target, self.description = target, description or target or "the default microphone"
         self._command = list(command) if command is not None else None
         self._live = command is None  # PipeWire's recording: it ends only if something went wrong
+        self.recording: Recording | None = None  # set by a `Recording` while it records
         self._process: asyncio.subprocess.Process | None = None
 
     async def __aenter__(self) -> "Microphone":
@@ -84,6 +89,8 @@ class Microphone:
         pcm = await process.stdout.read(CHUNK_BYTES)
         if not pcm and self._live and self._process is process:  # not closed by `close`
             raise MicrophoneStopped(f"The recording from {self.description} stopped; is it still connected?")
+        if pcm and self.recording is not None:
+            self.recording.heard(pcm)
         return pcm
 
     async def close(self) -> None:
