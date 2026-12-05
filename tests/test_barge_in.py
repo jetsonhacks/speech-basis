@@ -1,5 +1,6 @@
 """Barge-in: talking over speaking lowers its voice, then stops it; what was heard is reported, and what the
-person said is the next line, from just before their first word."""
+person said is the next line, from just before their first word. Only observing, the same is seen and
+nothing changes."""
 
 import asyncio
 import math
@@ -8,7 +9,15 @@ from array import array
 import pytest
 
 from speech_basis.hearing.asr import Transcript
-from speech_basis.hearing.barge_in import CANDIDATE, CONFIRMED, LAPSED, BargeIn, Interruption
+from speech_basis.hearing.barge_in import (
+    ACT,
+    CANDIDATE,
+    CONFIRMED,
+    LAPSED,
+    OBSERVE,
+    BargeIn,
+    Interruption,
+)
 from speech_basis.hearing.hearing import Hearing
 from speech_basis.hearing.vad import SAMPLE_RATE, SileroProfile
 from speech_basis.speaking.speaking import Speaking
@@ -25,9 +34,10 @@ class FakeHearing:
         self.stages, self.every, self.on_interruption = list(stages), every, None
         self.barge_in = BargeIn()
         self.held = self.released = 0
+        self.observing = None
 
-    async def hold(self):
-        self.held += 1
+    async def hold(self, observe=False):
+        self.held, self.observing = self.held + 1, observe
         asyncio.get_running_loop().create_task(self._play())
 
     async def release(self):
@@ -62,6 +72,29 @@ async def test_a_candidate_lowers_its_voice_and_a_lapse_restores_it():
     duck = SileroProfile().barge_in.duck_gain
     assert duck in speaker.gains and speaker.gains[-1] == 1.0
     assert [s.heard_seconds for s in spoken.sentences] == [s.seconds for s in spoken.sentences]
+
+
+async def test_each_stage_is_kept_with_whether_it_was_acted_on():
+    hearing = FakeHearing(CANDIDATE, CONFIRMED)
+    spoken = await speaking(hearing).say(LONG, barge_in=ACT)
+    assert [(o.stage, o.acted) for o in spoken.overlaps] == [(CANDIDATE, True), (CONFIRMED, True)]
+    assert all(o.began_at <= o.decided_at for o in spoken.overlaps) and hearing.observing is False
+
+
+async def test_observing_sees_each_stage_and_changes_nothing():
+    hearing, speaker = FakeHearing(CANDIDATE, CONFIRMED, LAPSED), FakeSpeaker(pace=0.1)
+    spoken = await speaking(hearing, speaker).say(LONG, barge_in=OBSERVE)
+    assert [(o.stage, o.acted) for o in spoken.overlaps] == [(CANDIDATE, False), (CONFIRMED, False)] + [
+        (LAPSED, False)
+    ]
+    assert not spoken.interrupted and speaker.stopped == 0 and set(speaker.gains) == {1.0}
+    assert spoken.heard_text == spoken.text and hearing.observing is True
+    assert hearing.held == hearing.released == 1
+
+
+async def test_barge_in_is_off_observe_or_act():
+    with pytest.raises(ValueError, match="off, observe, act"):
+        await speaking(FakeHearing()).say("Hello.", barge_in="sometimes")
 
 
 async def test_without_barge_in_nothing_is_held():
@@ -120,3 +153,30 @@ async def test_talking_over_speaking_stops_it_and_becomes_the_next_line():
     # Its first word, and the pre-roll before it: the utterance begins before the speech did.
     assert line.utterance.start < line.utterance.onset <= SAMPLE_RATE + 1024
     assert len(asr.heard[0]) >= 2 * round(0.5 * SAMPLE_RATE)
+
+
+async def overlaps_over(mode: str) -> tuple[list, list]:
+    """What speaking saw of the same talking over it, with ``mode``; and the line heard next, if any."""
+    quiet = bytes(2 * SAMPLE_RATE)
+    asr = Heard()
+    async with Hearing(
+        FakeMicrophone(quiet + tone(0.5) + quiet), Interrupting(), asr, watch_health=False
+    ) as h:
+        talk = Speaking(FakeSpeaker(pace=0.15), FakeTTS(), normalize=None, hearing=h)  # 2.4 s of speech
+        spoken = await talk.say(LONG, barge_in=mode)
+        try:
+            lines = [await asyncio.wait_for(anext(aiter(h)), 1.5)]
+        except (TimeoutError, StopAsyncIteration):  # none came, or the recording ended first
+            lines = []
+    return spoken.overlaps, lines
+
+
+async def test_observing_reports_what_acting_does_on_the_same_audio_and_lets_it_go():
+    acted, heard_acting = await overlaps_over(ACT)
+    observed, heard_observing = await overlaps_over(OBSERVE)
+    assert [o.stage for o in acted] == [CANDIDATE, CONFIRMED]
+    assert [o.stage for o in observed] == [CANDIDATE, CONFIRMED, LAPSED]  # then it fell quiet
+    for one, other in zip(acted, observed, strict=False):
+        assert one.utterance == other.utterance
+        assert one.decided_at - one.began_at == pytest.approx(other.decided_at - other.began_at, abs=0.05)
+    assert len(heard_acting) == 1 and heard_observing == []  # what was said over it is let go

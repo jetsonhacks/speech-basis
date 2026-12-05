@@ -138,6 +138,7 @@ class SileroSegmenter:
         self._peak = 0.0
         self._count = 0
         self._held = False
+        self._observing = False  # held only to watch: nothing said over the application is taken over
         # With barge-in: the interruption detector, the pre-roll it keeps while held (in `_recent`, with the
         # run that begins a candidate), and the audio since a candidate began, until it lapses or is an
         # utterance.
@@ -170,8 +171,11 @@ class SileroSegmenter:
         if reset is not None:
             reset()
 
-    def hold(self) -> list:
+    def hold(self, observe: bool = False) -> list:
         """The application is about to speak: hear nothing as speech until `release`.
+
+        With ``observe``, interruptions are detected and reported as ever, but none is taken over: a confirmed
+        one goes on until it lapses, and what was said is let go (`barge_in.OBSERVE`).
 
         With barge-in, an utterance under way is not dropped: it is a candidate interruption from its own
         onset, pre-roll and all (`BargeInDetector.carry`), announced with the first window held. Without this,
@@ -188,7 +192,7 @@ class SileroSegmenter:
                 self._captured = self._speech
                 self._count -= 1  # it keeps its number when it is taken over
                 self._carried = True
-            self._held = True
+            self._held, self._observing = True, observe
             self._speech, self._silent_since, self._recent = None, None, b""
         return []
 
@@ -198,6 +202,10 @@ class SileroSegmenter:
         if not self._held:
             return []
         self._held, self._carried = False, False
+        if self._observing:  # only watched: what was said over the application is let go
+            self._observing, self._captured = False, None
+            if self._barge is not None:
+                self._barge.drop()
         if self._barge is not None and self._captured is not None:
             return [self._take_over(self._barge, self._captured, KEPT)]
         self._reset_model()
@@ -256,6 +264,10 @@ class SileroSegmenter:
             if stage == CANDIDATE:
                 self._captured, self._recent = bytearray(self._recent), b""
                 events.append(Interruption(CANDIDATE, barge.start, self._count + 1, self.samples))
+            elif stage == CONFIRMED and self._observing:  # reported, not taken over: its audio is let go
+                self._captured, self._recent = None, b""
+                barge.observed()
+                events.append(Interruption(CONFIRMED, barge.start, self._count + 1, self.samples))
             elif stage == CONFIRMED:
                 assert self._captured is not None  # a candidate holds its audio from the moment it begins
                 events.append(self._take_over(barge, self._captured, CONFIRMED))

@@ -153,12 +153,18 @@ click.
 
 `hearing/barge_in.py` · example `barge_in`
 
-People interrupt. With `say(text, barge_in=True)`, hearing listens while the application speaks. When
+People interrupt. With `say(text, barge_in=ACT)`, hearing listens while the application speaks. When
 someone may be talking, the application lowers its voice; once they clearly are (160 ms of speech), it stops,
 and what they said, from just before their first word, is hearing's next line. A cough or a stray word that
 falls quiet within 64 ms lets the voice come back up. `Spoken` says how much of each sentence was heard
 (`heard_text`): a conversation's history should keep what the person heard, not what was planned. Barge-in
 needs echo cancellation, or the application's own voice would interrupt it.
+
+`barge_in` is `OFF`, `OBSERVE` or `ACT` (True is `ACT`). With `OBSERVE`, the same detector runs and nothing
+changes: no lower voice, no stop, and what was said over the application is let go, as with no barge-in. Either
+way, `Spoken.overlaps` lists each stage seen (candidate, confirmed, lapsed, kept), when what brought it about
+began and when it was decided, so a room's barge-in can be judged before it is turned on (`barge_in
+--observe`).
 
 ## Recording a conversation
 

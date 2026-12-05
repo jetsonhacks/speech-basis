@@ -8,6 +8,10 @@ goes on (160 ms of it) confirms the candidate: the application stops, and what t
 before their first word, becomes the next utterance. A candidate that falls quiet first (a cough, a knock, a
 word of the application's own that got through) lapses, and its audio is let go.
 
+An application can also only watch (`OBSERVE`): the same detector runs, and every stage is reported, but
+nothing is lowered or stopped, and what was said over the application is let go, as with no barge-in (`OFF`).
+It says what acting (`ACT`) would have done, so a room's barge-in can be judged before it is turned on.
+
 These are starting values, measured in an earlier spoken application on its own hardware; a room may need
 others.
 """
@@ -17,6 +21,8 @@ from dataclasses import dataclass
 from ..audio import HEARING_RATE as SAMPLE_RATE
 
 CANDIDATE, CONFIRMED, LAPSED, KEPT = "candidate", "confirmed", "lapsed", "kept"  # an interruption's stages
+OFF, OBSERVE, ACT = "off", "observe", "act"  # barge-in: none; detected and reported only; acted on
+MODES = (OFF, OBSERVE, ACT)
 
 
 @dataclass(frozen=True)
@@ -74,7 +80,7 @@ class BargeInDetector:
     def begin(self, sample: int) -> None:
         """The hold begins at ``sample``."""
         self._since, self._run = sample, 0
-        self.candidate = False
+        self.candidate = self.confirmed = False
         self.start = self.voiced = self._quiet = 0
         self.peak = 0.0
 
@@ -97,10 +103,10 @@ class BargeInDetector:
         self._quiet = 0 if probability >= c.hold else self._quiet + self._window
         if probability >= c.confirm_threshold:
             self.voiced += self._window
-            if self.voiced >= self._confirm:
+            if self.voiced >= self._confirm and not self.confirmed:
                 return [CONFIRMED]
         if self._quiet >= self._recover:
-            self.candidate, self._run, self.voiced = False, 0, 0
+            self.candidate, self.confirmed, self._run, self.voiced = False, False, 0, 0
             return [LAPSED]
         return []
 
@@ -110,10 +116,15 @@ class BargeInDetector:
         It is not confirmed by what was said before the hold: speech after it must add up to `confirm_ms`, as
         for any candidate, or it lapses (`recover_ms` below `hold`) and is let go as before.
         """
-        self.candidate, self.start, self.peak = True, start, peak
+        self.candidate, self.confirmed, self.start, self.peak = True, False, start, peak
         self.voiced = self._quiet = 0
         self._run = self._c.windows
 
+    def observed(self) -> None:
+        """Only watching: a confirmed candidate is not taken over. It goes on, not confirmed again, until it
+        falls quiet (`recover_ms` below `hold`) and lapses."""
+        self.confirmed = True
+
     def drop(self) -> None:
         """Forget a candidate: it was confirmed, or kept, and is an utterance now."""
-        self.candidate, self._run, self.voiced = False, 0, 0
+        self.candidate, self.confirmed, self._run, self.voiced = False, False, 0, 0

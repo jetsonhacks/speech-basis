@@ -12,10 +12,12 @@ sentence as soon as the one before it is made, not when it has been heard, so it
 `say` returns a `Spoken`: each sentence as it was given and as it was sent to be spoken, with how long it
 took. The text an application gave is never changed; only what Phonon reads is.
 
-With ``say(text, barge_in=True)``, a person can talk over it. Speaking holds hearing (see `hearing.barge_in`):
+With ``say(text, barge_in=ACT)``, a person can talk over it. Speaking holds hearing (see `hearing.barge_in`):
 while someone may be talking, it lowers its voice; once they clearly are, it stops at once, and `Spoken`
 says it was interrupted and how much of each sentence had been heard, so the application knows what the
-person heard. What they said is hearing's next line, from just before their first word.
+person heard. What they said is hearing's next line, from just before their first word. With
+``barge_in=OBSERVE`` the same is detected and changes nothing: no lower voice, no stop, and what was said over
+it is let go. Either way `Spoken.overlaps` lists each stage seen, with its times, to judge barge-in by.
 """
 
 import asyncio
@@ -24,7 +26,7 @@ from collections.abc import AsyncIterable, AsyncIterator, Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from ..hearing.barge_in import CANDIDATE, CONFIRMED, LAPSED, Interruption
+from ..hearing.barge_in import ACT, CANDIDATE, CONFIRMED, LAPSED, MODES, OBSERVE, OFF, Interruption
 from .sentences import SentenceBuffer
 from .speaker import BYTES_PER_SECOND, Speaker
 from .tts import PhononTTS
@@ -50,6 +52,19 @@ class Sentence:
     starts_at: float | None = None  # where its audio began on the speaker, in seconds of audio written
 
 
+@dataclass(frozen=True)
+class Overlap:
+    """A stage of someone talking over speaking (`barge_in`): CANDIDATE, CONFIRMED, LAPSED or KEPT, when what
+    brought it about began and when it was decided (seconds on the monotonic clock, as near as hearing can
+    tell), the utterance it is or would be, and whether speaking acted on it (``barge_in=ACT``)."""
+
+    stage: str
+    began_at: float
+    decided_at: float
+    utterance: int
+    acted: bool
+
+
 @dataclass
 class Spoken:
     """What `say` said, and when. Times are seconds on the monotonic clock."""
@@ -61,6 +76,7 @@ class Spoken:
     finished_at: float | None = None  # the last audio had played
     underruns: int = 0  # gaps where the speaker ran out of audio
     interrupted: bool = False  # someone talked over it, and it stopped
+    overlaps: list[Overlap] = field(default_factory=list)  # each stage of talking over it, with barge-in
 
     @property
     def text(self) -> str:
@@ -132,16 +148,20 @@ class Speaking:
         self,
         text: str | AsyncIterable[str],
         on_sentence: Callable[[Sentence], None] | None = None,
-        barge_in: bool = False,
+        barge_in: str | bool = OFF,
     ) -> Spoken:
         """Speak ``text``, a string or an async iterator of pieces of it, and return what was said.
 
         ``on_sentence`` is called with each sentence as its first sound goes to the speaker: to show it as
-        a caption, say. With ``barge_in``, someone talking over it stops it (see the module's text). Returns
-        once the last sound has played, or once it was interrupted. If synthesis or the speaker fails, or
-        the caller cancels, the speaker is silenced at once and the error (or cancellation) is raised.
+        a caption, say. ``barge_in`` is `OFF`, `OBSERVE` or `ACT` (True is `ACT`): with `ACT`, someone talking
+        over it stops it; with `OBSERVE` that is only reported (see the module's text). Returns once the last
+        sound has played, or once it was interrupted. If synthesis or the speaker fails, or the caller
+        cancels, the speaker is silenced at once and the error (or cancellation) is raised.
         """
-        listening = self._listener() if barge_in else None
+        mode = ACT if barge_in is True else OFF if barge_in is False else barge_in
+        if mode not in MODES:
+            raise ValueError(f"barge_in is one of {', '.join(MODES)}, not {barge_in!r}.")
+        listening = self._listener() if mode != OFF else None
         spoken = Spoken(started_at=self._clock())
         underruns = self.speaker.underruns
         sentences: asyncio.Queue[Sentence | None] = asyncio.Queue(maxsize=MAX_QUEUED_SENTENCES)
@@ -151,8 +171,8 @@ class Speaking:
         interrupted = asyncio.Event()
         if listening is not None:
             hearing, duck = listening
-            hearing.on_interruption = lambda event: self._interruption(event, interrupted, duck)
-            await hearing.hold()
+            hearing.on_interruption = lambda event: self._interruption(event, spoken, mode, interrupted, duck)
+            await hearing.hold(observe=mode == OBSERVE)
         tasks = [
             asyncio.create_task(self._cut(text, spoken, sentences)),
             asyncio.create_task(self._synthesize(sentences, audio)),
@@ -172,8 +192,10 @@ class Speaking:
             spoken.underruns = self.speaker.underruns - underruns
             self.speaker.gain = 1.0
             if listening is not None:
-                listening[0].on_interruption = None
-                await listening[0].release()
+                try:
+                    await listening[0].release()  # a candidate under way is kept, and seen as KEPT
+                finally:
+                    listening[0].on_interruption = None
         for sentence in spoken.sentences:
             sentence.heard_seconds = sentence.seconds
         return spoken
@@ -181,13 +203,21 @@ class Speaking:
     def _listener(self) -> "tuple[Hearing, float]":
         """What barge-in listens with, and how far speaking ducks while someone may be talking over it."""
         if self.hearing is None:
-            raise ValueError("barge_in=True needs something to listen with: Speaking(..., hearing=hearing).")
+            raise ValueError("barge-in needs something to listen with: Speaking(..., hearing=hearing).")
         if self.hearing.barge_in is None:
-            raise ValueError("barge_in=True needs a VAD profile with barge_in (SileroProfile's default).")
+            raise ValueError("barge-in needs a VAD profile with barge_in (SileroProfile's default).")
         return self.hearing, self.hearing.barge_in.duck_gain
 
-    def _interruption(self, event: Interruption, interrupted: asyncio.Event, duck: float) -> None:
-        """Someone may be talking over it: lower its voice; they are: stop; they were not: speak up again."""
+    def _interruption(
+        self, event: Interruption, spoken: Spoken, mode: str, interrupted: asyncio.Event, duck: float
+    ) -> None:
+        """Someone may be talking over it: lower its voice; they are: stop; they were not: speak up again.
+        Only watching, nothing changes. Either way, the stage is kept in ``spoken``."""
+        at = getattr(self.hearing, "at", None)
+        began, decided = (at(event.sample), at(event.decided)) if at is not None else (self._clock(),) * 2
+        spoken.overlaps.append(Overlap(event.stage, began, decided, event.utterance, mode == ACT))
+        if mode != ACT:
+            return
         if event.stage == CANDIDATE:
             self.speaker.gain = duck
         elif event.stage == LAPSED:

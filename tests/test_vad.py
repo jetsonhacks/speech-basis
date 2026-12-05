@@ -246,6 +246,42 @@ def test_nothing_within_the_cooldown_begins_a_candidate():
     assert events[0][1] == COOLDOWN * WINDOW
 
 
+def test_observing_the_same_stages_are_reported_and_nothing_is_taken_over():
+    script = [QUIET] * 50 + [SURE] * 25 + [QUIET] * 4 + [SURE] * 8 + [QUIET] * 40
+    acting = SileroSegmenter(FakeModel(script=script), ENABLED)
+    acting.hold()
+    acted = interruptions(feed_in(acting, samples(len(script) * WINDOW)))
+    observing = SileroSegmenter(FakeModel(script=script), ENABLED)
+    observing.hold(observe=True)
+    events = feed_in(observing, samples(len(script) * WINDOW))
+    onset, again = 50 * WINDOW, 79 * WINDOW
+    assert (
+        interruptions(events)[:2]
+        == acted[:2]
+        == [
+            ("candidate", onset, 1, onset + WINDOW),
+            ("confirmed", onset, 1, onset + 5 * WINDOW),
+        ]
+    )
+    # Not taken over, it goes on until it falls quiet; then someone may talk over it again.
+    assert interruptions(events)[2:] == [
+        ("lapsed", onset, 1, onset + 27 * WINDOW),
+        ("candidate", again, 1, again + WINDOW),
+        ("confirmed", again, 1, again + 5 * WINDOW),
+        ("lapsed", again, 1, again + 10 * WINDOW),
+    ]
+    assert observing.held and not observing.speaking and only_ends(events) == []
+
+
+def test_observing_a_candidate_under_way_at_the_release_is_let_go():
+    script = [QUIET] * 20 + [SURE] * 3 + [QUIET] * 40
+    segmenter = SileroSegmenter(FakeModel(script=script), ENABLED)
+    segmenter.hold(observe=True)
+    assert [s for s, *_ in interruptions(feed_in(segmenter, samples(23 * WINDOW)))] == ["candidate"]
+    assert segmenter.release() == [] and not segmenter.speaking and not segmenter.held
+    assert only_ends(feed_in(segmenter, samples(40 * WINDOW))) == []
+
+
 def test_released_during_a_candidate_it_is_kept_as_the_next_utterance():
     script = [QUIET] * 20 + [SURE, SURE] + [SURE] * 20 + [QUIET] * 40
     stream = numbered(len(script) * WINDOW)

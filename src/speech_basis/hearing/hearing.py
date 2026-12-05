@@ -193,11 +193,12 @@ class Hearing:
         """Who may talk over the application while it speaks: the segmenter's `BargeIn`, or None."""
         return self.segmenter.profile.barge_in
 
-    async def hold(self) -> None:
-        """The application is about to speak with barge-in: only someone talking over it is heard."""
+    async def hold(self, observe: bool = False) -> None:
+        """The application is about to speak with barge-in: only someone talking over it is heard. With
+        ``observe``, that is reported and never taken over as a line (`barge_in.OBSERVE`)."""
         async with self._segmenting:
             self._held = True
-            self._handle(self.segmenter.hold())
+            self._handle(self.segmenter.hold(observe))
 
     async def release(self) -> None:
         """The application has stopped speaking: hear as ever. Speech under way is kept as the next line."""
