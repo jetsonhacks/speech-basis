@@ -96,7 +96,8 @@ always begins a line of its own. The match is forgiving about spelling; [setup](
 explains why that matters, and how to find the spellings a speech recognition model uses.
 
 Everything so far is `Hearing`: an async iterator of lines, each with its raw and clean text and its timings.
-It also watches the microphone, and reports one that is muted, or reopens one that has stopped delivering.
+It also watches the microphone, and reports one that is muted, or reopens one that has stopped delivering
+or whose stream has ended (unplugged, say); one that does not come back ends hearing with `MicrophoneStopped`.
 
 ## The application
 
@@ -113,7 +114,8 @@ it means silence for as long as the writing takes. Speaking cuts the text into s
 speaks each as soon as it is whole. The sentence is the right unit for three reasons: it is the smallest
 piece that can be spoken naturally, the normalizer needs a whole one for context ("4" + "2°C" is one
 number), and the speech model makes one at a time. A full stop does not always end a sentence: "3.5",
-"e.g.", "Dr." and "U.S." do not.
+"e.g.", "Dr." and "U.S." do not. Text that runs on for 300 characters with no ending is not held back until
+it ends: it is cut at a comma, or else a space, and said in parts.
 
 ## Normalization: written as it is said
 
@@ -157,6 +159,17 @@ and what they said, from just before their first word, is hearing's next line. A
 falls quiet within 64 ms lets the voice come back up. `Spoken` says how much of each sentence was heard
 (`heard_text`): a conversation's history should keep what the person heard, not what was planned. Barge-in
 needs echo cancellation, or the application's own voice would interrupt it.
+
+## Recording a conversation
+
+`recording.py` · option `--record` on `repeat`, `respond`, `barge_in` and the assistant
+
+To show a conversation later, `Recording(path, microphone, speaker)` writes it to a stereo WAV as it
+happens: the person on the left, as hearing received them (after echo cancellation, so the application's
+voice is not there a second time), and the application on the right, as the speaker played it, quieter
+where it ducked and cut off where it was interrupted. It records at the devices, from the same audio
+hearing and speaking use, so it adds no stream of its own, and it writes as it goes, so a long recording
+holds little in memory and Ctrl-C still leaves a whole file.
 
 ## What it costs in time
 

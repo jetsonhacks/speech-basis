@@ -12,6 +12,7 @@ It reads a long passage. Talk over it whenever you like: say "wait", or ask some
 
 Run it:  uv run examples/barge_in.py
 Choose devices by part of their name:  ... --microphone shure --speaker displayport
+Record it, to show later:  ... --record demo.wav  (a stereo WAV: you on the left, it on the right)
 (start the speech servers first: setups/local.sh start)
 """
 
@@ -25,6 +26,7 @@ from speech_basis.echo_cancel import EchoCancellation, EchoCancellationError
 from speech_basis.hearing.asr import ParakeetASR
 from speech_basis.hearing.hearing import Hearing
 from speech_basis.hearing.vad import SileroProfile, SileroVAD, VadUnavailable
+from speech_basis.recording import Recording
 from speech_basis.servers import PARAKEET, PHONON, ServerUnavailable, check
 from speech_basis.speaking.speaking import Speaking, Spoken
 from speech_basis.speaking.tts import PhononTTS
@@ -53,12 +55,15 @@ def show(spoken: Spoken) -> None:
     note(f"    [interrupted after {heard:.1f} s{cut}]")
 
 
-async def converse(aec: EchoCancellation, vad: SileroVAD) -> None:
-    microphone = aec.microphone()
+async def converse(aec: EchoCancellation, vad: SileroVAD, record: str | None) -> None:
+    microphone, speaker = aec.microphone(), aec.speaker()
     async with (
+        Recording(record, microphone, speaker),  # with no file named, it records nothing
         Hearing(microphone, vad, ParakeetASR(), on_recognition_error=not_heard) as hearing,
-        Speaking(aec.speaker(), PhononTTS(), hearing=hearing) as speaking,
+        Speaking(speaker, PhononTTS(), hearing=hearing) as speaking,
     ):
+        if record:
+            print(f"Recording to {record}: you on the left, it on the right.\n")
         print(f"Listening on {microphone.description}. Talk over it whenever you like; Ctrl-C stops.\n")
         note("  speaking: the passage")
         show(await speaking.say(PASSAGE, on_sentence=captions("    "), barge_in=True))
@@ -69,7 +74,7 @@ async def converse(aec: EchoCancellation, vad: SileroVAD) -> None:
             show(await speaking.say(answer, on_sentence=captions("    "), barge_in=True))
 
 
-async def main(microphone: str | None, speaker: str | None) -> None:
+async def main(microphone: str | None, speaker: str | None, record: str | None) -> None:
     try:
         await check(PARAKEET)
         await check(PHONON)
@@ -78,7 +83,7 @@ async def main(microphone: str | None, speaker: str | None) -> None:
         sys.exit(str(error))
     try:
         async with EchoCancellation(microphone, speaker) as aec:
-            await converse(aec, vad)
+            await converse(aec, vad, record)
     except EchoCancellationError as error:
         sys.exit(str(error))
 
@@ -87,8 +92,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--microphone", help="part of the microphone's name (default: PipeWire's default)")
     parser.add_argument("--speaker", help="part of the speaker's name (default: PipeWire's default)")
+    parser.add_argument("--record", metavar="FILE", help="record the conversation to FILE, a stereo WAV")
     arguments = parser.parse_args()
     try:
-        asyncio.run(main(arguments.microphone, arguments.speaker))
+        asyncio.run(main(arguments.microphone, arguments.speaker, arguments.record))
     except KeyboardInterrupt:
         print()

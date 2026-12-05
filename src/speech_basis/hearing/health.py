@@ -71,6 +71,14 @@ class MicHealth:
     def state(self) -> str:
         return self._state
 
+    @property
+    def exhausted(self) -> bool:
+        """No reopening is left: `MAX_RESTARTS` were made within the last `RESTART_WINDOW_SECONDS`."""
+        return self._recent_restarts(self._clock()) >= MAX_RESTARTS
+
+    def _recent_restarts(self, now: float) -> int:
+        return sum(1 for at in self._restarts if now - at <= RESTART_WINDOW_SECONDS)
+
     def feed(self, pcm: bytes) -> None:
         now = self._clock()
         self._last_data = now
@@ -121,12 +129,14 @@ class MicHealth:
         if self._state == OK:
             self._episode_start = now
         self._state = state
-        recent = [at for at in self._restarts if now - at <= RESTART_WINDOW_SECONDS]
         # With no samples arriving nothing is being captured, whatever the segmenter last saw (a stream that
         # stopped mid-utterance leaves it "capturing" for good), so only zeros wait for a capture to end.
         capturing = capturing and state != NO_DATA
         retry = (
-            state in (NO_DATA, SUSPECTED) and not speaking and not capturing and len(recent) < MAX_RESTARTS
+            state in (NO_DATA, SUSPECTED)
+            and not speaking
+            and not capturing
+            and self._recent_restarts(now) < MAX_RESTARTS
         )
         if retry and self._restarted_at is not None and now - self._restarted_at < CONFIRM_WITHIN_SECONDS:
             retry = False  # one reopening per episode: the next verdict confirms or clears it

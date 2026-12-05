@@ -11,6 +11,7 @@ and time, the weather (Open-Meteo, free, no key), a calculator, unit conversion,
 NVIDIA's jetson-device-skills.
 
     uv run python -m assistant.tools [--location "Pasadena, California"] [--microphone shure] [--speaker ...]
+                                     [--record demo.wav]
 (start the speech servers and the model first: setups/local.sh start, then setups/llm.sh start)
 """
 
@@ -22,6 +23,7 @@ from speech_basis.echo_cancel import EchoCancellation, EchoCancellationError
 from speech_basis.hearing.asr import ParakeetASR
 from speech_basis.hearing.hearing import Heard, Hearing
 from speech_basis.hearing.vad import SileroProfile, SileroVAD, VadUnavailable
+from speech_basis.recording import Recording
 from speech_basis.servers import PARAKEET, PHONON, Server, ServerUnavailable, check
 from speech_basis.speaking.speaking import Speaking, Spoken
 from speech_basis.speaking.tts import PhononTTS
@@ -88,14 +90,22 @@ def show(heard: Heard, spoken: Spoken, chat: ChatClient, turn: Turn) -> None:
 
 
 async def converse(
-    aec: EchoCancellation, vad: SileroVAD, chat: ChatClient, available: list[Tool], location: str | None
+    aec: EchoCancellation,
+    vad: SileroVAD,
+    chat: ChatClient,
+    available: list[Tool],
+    location: str | None,
+    record: str | None,
 ) -> None:
     conversation = Conversation(system(location))
-    microphone = aec.microphone()
+    microphone, speaker = aec.microphone(), aec.speaker()
     async with (
+        Recording(record, microphone, speaker),  # with no file named, it records nothing
         Hearing(microphone, vad, ParakeetASR(), on_recognition_error=not_heard) as hearing,
-        Speaking(aec.speaker(), PhononTTS(), hearing=hearing) as speaking,
+        Speaking(speaker, PhononTTS(), hearing=hearing) as speaking,
     ):
+        if record:
+            print(f"Recording to {record}: you on the left, the assistant on the right.\n")
         print(
             f"{chat.settings.label} is answering, with tools: {', '.join(tool.name for tool in available)}."
         )
@@ -113,7 +123,7 @@ async def converse(
             show(heard, spoken, chat, turn)
 
 
-async def main(microphone: str | None, speaker: str | None, location: str | None) -> None:
+async def main(microphone: str | None, speaker: str | None, location: str | None, record: str | None) -> None:
     try:
         for server in (PARAKEET, PHONON, Server("The language model", BASE_URL.removesuffix("/v1"), START)):
             await check(server)
@@ -125,7 +135,7 @@ async def main(microphone: str | None, speaker: str | None, location: str | None
         print('No --location given: "the weather" will need a place named.\n')
     try:
         async with EchoCancellation(microphone, speaker) as aec, ChatClient(settings) as chat:
-            await converse(aec, vad, chat, tools(location), location)
+            await converse(aec, vad, chat, tools(location), location, record)
     except EchoCancellationError as error:
         sys.exit(str(error))
 
@@ -135,8 +145,9 @@ if __name__ == "__main__":
     parser.add_argument("--location", help='where "here" is, for the weather: "Pasadena, California"')
     parser.add_argument("--microphone", help="part of the microphone's name (default: PipeWire's default)")
     parser.add_argument("--speaker", help="part of the speaker's name (default: PipeWire's default)")
+    parser.add_argument("--record", metavar="FILE", help="record the conversation to FILE, a stereo WAV")
     arguments = parser.parse_args()
     try:
-        asyncio.run(main(arguments.microphone, arguments.speaker, arguments.location))
+        asyncio.run(main(arguments.microphone, arguments.speaker, arguments.location, arguments.record))
     except KeyboardInterrupt:
         print()

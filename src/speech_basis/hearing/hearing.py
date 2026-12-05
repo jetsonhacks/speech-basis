@@ -18,6 +18,9 @@ addressed is never held for the rest of it, so the next one ("Juniper, ...") beg
 
 The stream's health is watched (see `health`): a muted microphone is reported, and a stream that stalls or
 stops delivering is reopened, once per episode. ``on_health`` hears each change of state, with what was seen.
+A stream that ends (`MicrophoneStopped`: the device was unplugged, say) waits to be reopened too; if it
+does not come back before the reopenings run out, hearing raises that error. Without the watch, it raises it
+at once.
 
 While the application speaks with barge-in, hearing is held (`hold`, `release`): its segmenter hears nothing
 as speech but someone talking over it (see `barge_in`), and each stage of that is handed to `on_interruption`,
@@ -38,7 +41,7 @@ from .asr import ASRError, ParakeetASR, Transcript
 from .barge_in import Interruption
 from .fillers import without_filled_pauses
 from .health import CHECK_SECONDS, OK, MicHealth, source_muted
-from .microphone import SAMPLE_RATE, Microphone
+from .microphone import SAMPLE_RATE, Microphone, MicrophoneStopped
 from .unfinished import WAIT_MS, joined, sounds_finished
 from .vad import SileroVAD, Utterance
 from .wake import WakeWord
@@ -104,6 +107,7 @@ class Hearing:
         self._to_recognize: tuple[Utterance, bool] | None = None  # an utterance, and whether it is joined
         self._unfinished: tuple[Utterance, Transcript, bool] | None = None  # waiting for the rest of it
         self._ended = False  # the microphone's stream has ended
+        self._stopped: MicrophoneStopped | None = None  # the stream ended by itself: waiting to be reopened
 
     async def __aenter__(self) -> "Hearing":
         await self.asr.__aenter__()
@@ -138,7 +142,14 @@ class Hearing:
             while True:
                 await self._ready.wait()
                 opening = self._openings
-                pcm = await self.microphone.read()
+                try:
+                    pcm = await self.microphone.read()
+                except MicrophoneStopped as stopped:
+                    if not self._watch_health:
+                        raise
+                    self._stopped = stopped  # the health watch reopens it, or gives up and ends hearing
+                    self._ready.clear()
+                    continue
                 if not pcm:
                     if self._openings != opening or not self._ready.is_set():
                         continue  # that stream was closed to be opened again: read the new one
@@ -192,8 +203,15 @@ class Hearing:
                 self._report(verdict.state, verdict.detail)
             if verdict.restart:
                 self._report(verdict.state, f"{verdict.detail}; reopening the stream")
-                await self._reopen()
+                try:
+                    await self._reopen()
+                except Exception as error:  # noqa: BLE001 - it cannot be opened: hearing ends, saying why
+                    self._queue(error)
+                    return
                 self.health.restarted()
+            elif self._stopped is not None and self.health.exhausted:  # it ended, and no reopening is left
+                self._queue(self._stopped)
+                return
 
     async def _reopen(self) -> None:
         """Close the microphone and open it again, with a fresh segmenter for the new stream."""
@@ -205,6 +223,7 @@ class Hearing:
                 self.segmenter = self.vad.segmenter()
                 self._read_samples = 0
             await self.microphone.open()
+            self._stopped = None
         finally:
             self._ready.set()
 

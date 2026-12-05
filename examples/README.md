@@ -105,6 +105,10 @@ so try a new one first with `tools/wake_names.py` (see docs/setup.md).
   `uv run examples/repeat.py --microphone shure --speaker displayport`. Without them, PipeWire's defaults are
   used, the ones your desktop's sound settings choose. `wpctl status` lists every device. These options
   exist on the examples that use echo cancellation: `echo_problem`, `repeat`, `respond` and `barge_in`.
+- `--record FILE` records the conversation, to show it later or put under a video: `repeat`, `respond` and
+  `barge_in` have it. The file is a stereo WAV: you on the left, as the microphone heard you after echo
+  cancellation, and what was said back on the right, as the speaker played it, cut off where you talked over
+  it. A video editor can split the two sides and set each one's level.
 - In a conversation, what you said is shown in cyan and what is said back in green, each sentence as its
   first sound plays; notes are dim. `NO_COLOR=1` turns the colors off.
 

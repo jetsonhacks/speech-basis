@@ -34,6 +34,7 @@ if TYPE_CHECKING:  # hearing is a type here only: speaking never makes one
 
 MAX_QUEUED_SECONDS = 120  # how far synthesis may run ahead of the speaker, at most
 PIECES_PER_SECOND = 1 / 0.08  # Phonon's frames are 80 ms
+MAX_QUEUED_SENTENCES = 16  # cut but not yet synthesized: past this, the text's source waits
 
 
 @dataclass
@@ -143,7 +144,7 @@ class Speaking:
         listening = self._listener() if barge_in else None
         spoken = Spoken(started_at=self._clock())
         underruns = self.speaker.underruns
-        sentences: asyncio.Queue[Sentence | None] = asyncio.Queue()
+        sentences: asyncio.Queue[Sentence | None] = asyncio.Queue(maxsize=MAX_QUEUED_SENTENCES)
         audio: asyncio.Queue[tuple[Sentence, bytes] | None] = asyncio.Queue(
             maxsize=round(MAX_QUEUED_SECONDS * PIECES_PER_SECOND)
         )
@@ -198,6 +199,8 @@ class Speaking:
     async def _until_done_or(interrupted: asyncio.Event, tasks: list[asyncio.Task]) -> bool:
         """Wait for all of ``tasks``, raising the first failure; True if ``interrupted`` came first."""
         everything = asyncio.gather(*tasks)
+        # Collected however it ends, so an interruption or the caller's cancel leaves no "never retrieved".
+        everything.add_done_callback(lambda done: done.cancelled() or done.exception())
         stopped = asyncio.create_task(interrupted.wait())
         try:
             await asyncio.wait({everything, stopped}, return_when=asyncio.FIRST_COMPLETED)
@@ -206,17 +209,15 @@ class Speaking:
         if everything.done():
             everything.result()  # raises the first failure, if there was one
             return False
-        everything.cancel()
-        everything.add_done_callback(
-            lambda done: done.cancelled() or done.exception()
-        )  # collected: no warning
         return True
 
     async def _silence(self, tasks: list[asyncio.Task]) -> None:
+        """Stop the speaker first, then wait for the steps to clean up: a slow cleanup (asking Phonon to stop
+        making the rest, closing the text's stream) must not keep the old text playing."""
         for task in tasks:
             task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
         await self.speaker.stop()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _cut(self, text: str | AsyncIterable[str], spoken: Spoken, sentences: asyncio.Queue) -> None:
         """Text, as it arrives, into whole sentences, each normalized and queued for synthesis."""

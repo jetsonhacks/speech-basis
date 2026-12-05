@@ -7,7 +7,7 @@ This is what an application built on Speech Basis looks like. The library hears 
 this file and beside it is the application's: the model client, the conversation's memory, the prompt. Talk
 over a reply and it stops; the conversation then remembers only what you heard of it.
 
-    uv run python -m assistant [--microphone shure] [--speaker displayport]
+    uv run python -m assistant [--microphone shure] [--speaker displayport] [--record demo.wav]
 (start the speech servers and the model first: setups/local.sh start, then setups/llm.sh start)
 """
 
@@ -19,6 +19,7 @@ from speech_basis.echo_cancel import EchoCancellation, EchoCancellationError
 from speech_basis.hearing.asr import ParakeetASR
 from speech_basis.hearing.hearing import Heard, Hearing
 from speech_basis.hearing.vad import SileroProfile, SileroVAD, VadUnavailable
+from speech_basis.recording import Recording
 from speech_basis.servers import PARAKEET, PHONON, Server, ServerUnavailable, check
 from speech_basis.speaking.speaking import Speaking, Spoken
 from speech_basis.speaking.tts import PhononTTS
@@ -50,13 +51,16 @@ def show(heard: Heard, spoken: Spoken, chat: ChatClient) -> None:
     )
 
 
-async def converse(aec: EchoCancellation, vad: SileroVAD, chat: ChatClient) -> None:
+async def converse(aec: EchoCancellation, vad: SileroVAD, chat: ChatClient, record: str | None) -> None:
     conversation = Conversation(SYSTEM)
-    microphone = aec.microphone()
+    microphone, speaker = aec.microphone(), aec.speaker()
     async with (
+        Recording(record, microphone, speaker),  # with no file named, it records nothing
         Hearing(microphone, vad, ParakeetASR(), on_recognition_error=not_heard) as hearing,
-        Speaking(aec.speaker(), PhononTTS(), hearing=hearing) as speaking,
+        Speaking(speaker, PhononTTS(), hearing=hearing) as speaking,
     ):
+        if record:
+            print(f"Recording to {record}: you on the left, the assistant on the right.\n")
         print(f"{chat.settings.label} is answering. Listening on {microphone.description}.")
         print("Talk to it; talk over it; Ctrl-C stops.\n")
         async for heard in hearing:
@@ -71,7 +75,7 @@ async def converse(aec: EchoCancellation, vad: SileroVAD, chat: ChatClient) -> N
             show(heard, spoken, chat)
 
 
-async def main(microphone: str | None, speaker: str | None) -> None:
+async def main(microphone: str | None, speaker: str | None, record: str | None) -> None:
     try:
         for server in (PARAKEET, PHONON, Server("The language model", BASE_URL.removesuffix("/v1"), START)):
             await check(server)
@@ -81,7 +85,7 @@ async def main(microphone: str | None, speaker: str | None) -> None:
         sys.exit(str(error))
     try:
         async with EchoCancellation(microphone, speaker) as aec, ChatClient(settings) as chat:
-            await converse(aec, vad, chat)
+            await converse(aec, vad, chat, record)
     except EchoCancellationError as error:
         sys.exit(str(error))
 
@@ -90,8 +94,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--microphone", help="part of the microphone's name (default: PipeWire's default)")
     parser.add_argument("--speaker", help="part of the speaker's name (default: PipeWire's default)")
+    parser.add_argument("--record", metavar="FILE", help="record the conversation to FILE, a stereo WAV")
     arguments = parser.parse_args()
     try:
-        asyncio.run(main(arguments.microphone, arguments.speaker))
+        asyncio.run(main(arguments.microphone, arguments.speaker, arguments.record))
     except KeyboardInterrupt:
         print()
