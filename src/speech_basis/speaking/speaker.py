@@ -22,6 +22,7 @@ import numpy as np
 
 from .. import pipewire
 from ..audio import SPEAKING_RATE as SAMPLE_RATE
+from ..pipewire import Device
 
 if TYPE_CHECKING:
     from ..recording import Recording
@@ -45,17 +46,21 @@ class Speaker:
     """One PipeWire output, opened by `open` (or ``async with``) and kept open between sentences.
 
     `write` waits, as it must, to stay a lead ahead of the clock; `stop` drops what is still to be heard;
-    `finish` waits until what was written has played. One task writes at a time.
+    `finish` waits until what was written has played. One task writes at a time. ``target`` is a PipeWire
+    node name, or a `Device` found by its card each time the speaker opens: one that is not connected raises
+    `pipewire.DeviceMissing`, naming it, and nothing else plays in its place.
     """
 
     def __init__(
         self,
-        target: str | None = None,
+        target: str | Device | None = None,
         command: Sequence[str] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self.target = target
-        self._command = list(command) if command is not None else pw_play(target)
+        self.device = target if isinstance(target, Device) else None
+        self.target = None if isinstance(target, Device) else target
+        self._given = list(command) if command is not None else None
+        self._command = self._given if self._given is not None else pw_play(self.target)
         self._clock = clock
         self._process: asyncio.subprocess.Process | None = None
         self._began: float | None = None  # when the current stretch of audio began to play
@@ -76,6 +81,10 @@ class Speaker:
     async def open(self) -> None:
         """Start the player process, if it is not running."""
         if self._process is None or self._process.returncode is not None:
+            if self.device is not None and self._given is None:
+                graph = await asyncio.to_thread(pipewire.nodes)
+                self.target = pipewire.resolve(graph, self.device)  # raises DeviceMissing
+                self._command = pw_play(self.target)
             try:
                 self._process = await asyncio.create_subprocess_exec(
                     *self._command, stdin=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL

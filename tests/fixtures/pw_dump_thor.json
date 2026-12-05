@@ -1,0 +1,168 @@
+[
+ {
+  "id": 36,
+  "type": "PipeWire:Interface:Metadata",
+  "metadata": [
+   {
+    "subject": 0,
+    "key": "default.configured.audio.sink",
+    "type": "Spa:String:JSON",
+    "value": {
+     "name": "alsa_output.usb-Pollen_Robotics_Reachy_Mini_Audio_100025004260200711-00.analog-stereo"
+    }
+   },
+   {
+    "subject": 0,
+    "key": "default.configured.audio.source",
+    "type": "Spa:String:JSON",
+    "value": {
+     "name": "alsa_input.usb-Apple__Inc._EarPods_F1659DCWJ5-00.mono-fallback.2"
+    }
+   },
+   {
+    "subject": 0,
+    "key": "default.audio.sink",
+    "type": "Spa:String:JSON",
+    "value": {
+     "name": "alsa_output.usb-Pollen_Robotics_Reachy_Mini_Audio_100025004260200711-00.analog-stereo"
+    }
+   },
+   {
+    "subject": 0,
+    "key": "default.audio.source",
+    "type": "Spa:String:JSON",
+    "value": {
+     "name": "alsa_input.usb-Apple__Inc._EarPods_F1659DCWJ5-00.mono-fallback"
+    }
+   }
+  ]
+ },
+ {
+  "id": 42,
+  "type": "PipeWire:Interface:Device",
+  "info": {
+   "props": {
+    "device.name": "alsa_card.platform-88090b0000.hda",
+    "device.description": "Built-in Audio",
+    "media.class": "Audio/Device"
+   }
+  }
+ },
+ {
+  "id": 45,
+  "type": "PipeWire:Interface:Device",
+  "info": {
+   "props": {
+    "device.name": "alsa_card.platform-sound",
+    "device.description": "Built-in Audio",
+    "media.class": "Audio/Device"
+   }
+  }
+ },
+ {
+  "id": 49,
+  "type": "PipeWire:Interface:Node",
+  "info": {
+   "props": {
+    "node.name": "alsa_output.platform-sound.analog-stereo",
+    "node.description": "Built-in Audio Analog Stereo",
+    "media.class": "Audio/Sink",
+    "device.id": 45
+   }
+  }
+ },
+ {
+  "id": 50,
+  "type": "PipeWire:Interface:Node",
+  "info": {
+   "props": {
+    "node.name": "alsa_input.platform-sound.analog-stereo",
+    "node.description": "Built-in Audio Analog Stereo",
+    "media.class": "Audio/Source",
+    "device.id": 45
+   }
+  }
+ },
+ {
+  "id": 70,
+  "type": "PipeWire:Interface:Node",
+  "info": {
+   "props": {
+    "node.name": "alsa_output.platform-88090b0000.hda.HiFi__hw_HDA_3__sink",
+    "node.description": "Built-in Audio HDMI / DisplayPort 1 Output",
+    "media.class": "Audio/Sink",
+    "device.id": 42
+   }
+  }
+ },
+ {
+  "id": 33,
+  "type": "PipeWire:Interface:Device",
+  "info": {
+   "props": {
+    "device.name": "alsa_card.usb-Apple__Inc._EarPods_F1659DCWJ5-00",
+    "device.description": "EarPods",
+    "media.class": "Audio/Device"
+   }
+  }
+ },
+ {
+  "id": 56,
+  "type": "PipeWire:Interface:Node",
+  "info": {
+   "props": {
+    "node.name": "alsa_output.usb-Apple__Inc._EarPods_F1659DCWJ5-00.analog-stereo",
+    "node.description": "EarPods Analog Stereo",
+    "media.class": "Audio/Sink",
+    "device.id": 33
+   }
+  }
+ },
+ {
+  "id": 57,
+  "type": "PipeWire:Interface:Node",
+  "info": {
+   "props": {
+    "node.name": "alsa_input.usb-Apple__Inc._EarPods_F1659DCWJ5-00.mono-fallback",
+    "node.description": "EarPods Mono",
+    "media.class": "Audio/Source",
+    "device.id": 33
+   }
+  }
+ },
+ {
+  "id": 63,
+  "type": "PipeWire:Interface:Device",
+  "info": {
+   "props": {
+    "device.name": "alsa_card.usb-Pollen_Robotics_Reachy_Mini_Audio_100025004260200711-00",
+    "device.description": "Reachy Mini Audio",
+    "media.class": "Audio/Device"
+   }
+  }
+ },
+ {
+  "id": 43,
+  "type": "PipeWire:Interface:Node",
+  "info": {
+   "props": {
+    "node.name": "alsa_output.usb-Pollen_Robotics_Reachy_Mini_Audio_100025004260200711-00.analog-stereo",
+    "node.description": "Reachy Mini Audio Analog Stereo",
+    "media.class": "Audio/Sink",
+    "device.id": 63
+   }
+  }
+ },
+ {
+  "id": 60,
+  "type": "PipeWire:Interface:Node",
+  "info": {
+   "props": {
+    "node.name": "alsa_input.usb-Pollen_Robotics_Reachy_Mini_Audio_100025004260200711-00.analog-stereo",
+    "node.description": "Reachy Mini Audio Analog Stereo",
+    "media.class": "Audio/Source",
+    "device.id": 63
+   }
+  }
+ }
+]

@@ -20,7 +20,9 @@ The stream's health is watched (see `health`): a muted microphone is reported, a
 stops delivering is reopened, once per episode. ``on_health`` hears each change of state, with what was seen.
 A stream that ends (`MicrophoneStopped`: the device was unplugged, say) waits to be reopened too; if it
 does not come back before the reopenings run out, hearing raises that error. Without the watch, it raises it
-at once.
+at once. A microphone given by its card (`pipewire.Device`) that is not connected, at the start or after its
+stream ends, is reported `MISSING` and looked for again every 2 s; hearing goes on with it when it returns,
+and never hears by another.
 
 While the application speaks with barge-in, hearing is held (`hold`, `release`): its segmenter hears nothing
 as speech but someone talking over it (see `barge_in`), and each stage of that is handed to `on_interruption`,
@@ -37,10 +39,11 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from .. import pipewire
 from .asr import ASRError, ParakeetASR, Transcript
 from .barge_in import Interruption
 from .fillers import without_filled_pauses
-from .health import CHECK_SECONDS, OK, MicHealth, source_muted
+from .health import CHECK_SECONDS, MISSING, MISSING_RETRY_SECONDS, OK, MicHealth, source_muted
 from .microphone import SAMPLE_RATE, Microphone, MicrophoneStopped
 from .unfinished import WAIT_MS, joined, sounds_finished
 from .vad import SileroVAD, Utterance
@@ -108,16 +111,23 @@ class Hearing:
         self._unfinished: tuple[Utterance, Transcript, bool] | None = None  # waiting for the rest of it
         self._ended = False  # the microphone's stream has ended
         self._stopped: MicrophoneStopped | None = None  # the stream ended by itself: waiting to be reopened
+        self._looking = False  # a missing microphone is being looked for: the health watch leaves it be
 
     async def __aenter__(self) -> "Hearing":
         await self.asr.__aenter__()
+        missing = False
         try:
             await self.microphone.open()
+        except pipewire.DeviceMissing:
+            missing = True  # reported as it is looked for
         except BaseException:
             await self.asr.__aexit__(None, None, None)
             raise
-        self._ready.set()
         self._tasks = [asyncio.create_task(self._read())]
+        if missing:  # it is looked for again, and read once it is there
+            self._tasks.append(asyncio.create_task(self._reopen()))
+        else:
+            self._ready.set()
         if self._watch_health:
             self._tasks.append(asyncio.create_task(self._watch()))
         return self
@@ -147,8 +157,11 @@ class Hearing:
                 except MicrophoneStopped as stopped:
                     if not self._watch_health:
                         raise
-                    self._stopped = stopped  # the health watch reopens it, or gives up and ends hearing
                     self._ready.clear()
+                    if getattr(self.microphone, "device", None) is not None:  # by its card: wait for it
+                        self._tasks.append(asyncio.create_task(self._reopen()))
+                    else:
+                        self._stopped = stopped  # the health watch reopens it, or gives up and ends hearing
                     continue
                 if not pcm:
                     if self._openings != opening or not self._ready.is_set():
@@ -197,6 +210,8 @@ class Hearing:
         state = OK
         while True:
             await asyncio.sleep(CHECK_SECONDS)
+            if self._looking:
+                continue
             verdict = await self.health.check(speaking=self._held, capturing=self.segmenter.speaking)
             if verdict.state != state:
                 state = verdict.state
@@ -214,7 +229,8 @@ class Hearing:
                 return
 
     async def _reopen(self) -> None:
-        """Close the microphone and open it again, with a fresh segmenter for the new stream."""
+        """Close the microphone and open it again, with a fresh segmenter for the new stream. A microphone
+        that is missing is reported, and looked for again until it is back."""
         self._openings += 1
         self._ready.clear()
         try:
@@ -222,10 +238,29 @@ class Hearing:
             async with self._segmenting:
                 self.segmenter = self.vad.segmenter()
                 self._read_samples = 0
-            await self.microphone.open()
+            await self._open_when_there()
             self._stopped = None
         finally:
             self._ready.set()
+
+    async def _open_when_there(self) -> None:
+        missing = ""
+        self._looking = True
+        try:
+            while True:
+                try:
+                    await self.microphone.open()
+                except pipewire.DeviceMissing as error:
+                    if str(error) != missing:
+                        missing = str(error)
+                        self._report(MISSING, missing)
+                    await asyncio.sleep(MISSING_RETRY_SECONDS)
+                    continue
+                if missing:
+                    self._report(OK, f"{self.microphone.description} is back")
+                return
+        finally:
+            self._looking = False
 
     def _report(self, state: str, detail: str) -> None:
         if self._on_health is not None:

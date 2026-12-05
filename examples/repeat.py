@@ -51,7 +51,7 @@ async def main(microphone: str | None, speaker: str | None, record: str | None) 
     except (ServerUnavailable, VadUnavailable) as error:
         sys.exit(str(error))
     try:
-        async with EchoCancellation(microphone, speaker) as aec:
+        async with EchoCancellation(microphone, speaker, on_change=lambda said: note(f"  [{said}]")) as aec:
             await converse(aec, vad, record)
     except EchoCancellationError as error:
         sys.exit(str(error))

@@ -15,6 +15,8 @@ States (`MicHealth.check`), each with what it means and does:
 * `SUSPECTED`: `ZERO_SECONDS` of exact zeros, not muted (or mute unknown): possibly a stalled device.
 * `CONFIRMED`: zeros again within `CONFIRM_WITHIN_SECONDS` of reopening the stream: the device itself, not the
   stream. Reported, never repaired here.
+* `MISSING`: the microphone, asked for by its card, is not connected. Hearing uses nothing else, looks for it
+  again every `MISSING_RETRY_SECONDS`, and goes on with it when it is back (reported `OK`).
 
 Recovery is one reopening of the stream per episode (`MAX_RESTARTS` in `RESTART_WINDOW_SECONDS` at most), and
 only while nothing is being spoken and, for zeros, no utterance is being captured.
@@ -28,13 +30,15 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-OK, MUTED, NO_DATA, SUSPECTED, CONFIRMED = (
+OK, MUTED, NO_DATA, SUSPECTED, CONFIRMED, MISSING = (
     "ok",
     "muted",
     "no data",
     "zeros: suspected stall",
     "zeros: stalled",
+    "missing",
 )
+MISSING_RETRY_SECONDS = 2.0  # how often a missing microphone is looked for again
 CHECK_SECONDS = 0.5  # how often a listening stream's health is judged
 ZERO_SECONDS = 2.0
 NO_DATA_SECONDS = 2.0

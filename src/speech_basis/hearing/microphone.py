@@ -6,6 +6,9 @@ from whatever the device records. PipeWire shares a microphone, so other program
 A recording given as ``command`` ends, and `read` says so with b"". PipeWire's own recording never ends while
 it is open, so if it does (the device was unplugged, or PipeWire restarted), `read` raises
 `MicrophoneStopped`, and hearing can open it again.
+
+A microphone given as a `pipewire.Device` is found by its card each time it is opened, so it is found again
+after a re-plug; one that is not connected raises `pipewire.DeviceMissing` from `open`.
 """
 
 import asyncio
@@ -14,6 +17,7 @@ from typing import TYPE_CHECKING
 
 from .. import pipewire
 from ..audio import HEARING_RATE as SAMPLE_RATE
+from ..pipewire import Device
 
 if TYPE_CHECKING:
     from ..recording import Recording
@@ -38,17 +42,21 @@ def pw_record(target: str | None = None) -> list[str]:
 class Microphone:
     """One PipeWire input, recording from `open` (or ``async with``) until `close`.
 
-    ``target`` is a PipeWire node name; with none, PipeWire's default input, found when it is opened (asking
-    PipeWire takes a moment, so it is asked off the event loop, and making a microphone opens nothing).
-    ``description`` is what to call it for people. ``command`` replaces ``pw-record``: anything that writes
-    16 kHz mono PCM to stdout, such as a test's recording.
+    ``target`` is a PipeWire node name, or a `Device` found by its card; with none, PipeWire's default input,
+    found when it is opened (asking PipeWire takes a moment, so it is asked off the event loop, and making a
+    microphone opens nothing). ``description`` is what to call it for people. ``command`` replaces
+    ``pw-record``: anything that writes 16 kHz mono PCM to stdout, such as a test's recording.
     """
 
     def __init__(
-        self, target: str | None = None, description: str = "", command: Sequence[str] | None = None
+        self, target: str | Device | None = None, description: str = "", command: Sequence[str] | None = None
     ) -> None:
-        self.target, self.description = target, description or target or "the default microphone"
-        self._command = list(command) if command is not None else None
+        self.device = target if isinstance(target, Device) else None
+        self.target = None if isinstance(target, Device) else target
+        label = self.device.label if self.device is not None else self.target
+        self.description = description or label or "the default microphone"
+        self._given = list(command) if command is not None else None
+        self._command = self._given
         self._live = command is None  # PipeWire's recording: it ends only if something went wrong
         self.recording: Recording | None = None  # set by a `Recording` while it records
         self._process: asyncio.subprocess.Process | None = None
@@ -62,7 +70,13 @@ class Microphone:
 
     async def open(self) -> None:
         if self._process is None:
-            if self._command is None:
+            if self.device is not None and self._given is None:
+                graph = await asyncio.to_thread(pipewire.nodes)
+                self.target = pipewire.resolve(graph, self.device)  # raises DeviceMissing
+                if self.device.is_default and self.description == self.device.label:
+                    self.description = pipewire.description(graph, self.target)
+                self._command = pw_record(self.target)
+            elif self._command is None:
                 if self.target is None:
                     await self._find_default()
                 self._command = pw_record(self.target)
@@ -101,5 +115,6 @@ class Microphone:
 
 
 def default_microphone() -> Microphone:
-    """PipeWire's default input, found and named as PipeWire names it once it is opened."""
-    return Microphone()
+    """PipeWire's default input, found and named as PipeWire names it each time it is opened: after a
+    re-plug, the same device under its new node."""
+    return Microphone(pipewire.default_device(pipewire.INPUT))

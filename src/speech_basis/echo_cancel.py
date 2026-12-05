@@ -15,20 +15,28 @@ up, it says so: it never quietly falls back to the raw microphone.
 
 Echo cancellation is unverified until it is heard working: a test that the nodes exist is not a test that
 echo is gone. A headset needs none (its microphone cannot hear its earpiece): see `on_one_device`.
+
+The microphone and the speaker may be given by their cards (`pipewire.Device`). While it is open, the
+canceller looks at PipeWire's graph every `WATCH_SECONDS`: a device unplugged is reported to
+``on_change``, and when it comes back, under whatever node name it has now, the module is loaded again joined
+to it. Its own nodes keep their names, so hearing and speaking through them see only a short gap.
 """
 
 import asyncio
 import json
 import os
 import time
+from collections.abc import Callable
 from typing import Any
 
 from . import pipewire
 from .hearing.microphone import Microphone
+from .pipewire import Device
 from .speaking.speaker import Speaker
 
 READY_SECONDS = 8.0  # how long the canceller may take to appear and link
 GONE_SECONDS = 5.0
+WATCH_SECONDS = 2.0  # how often an open canceller looks for its devices
 
 
 class EchoCancellationError(RuntimeError):
@@ -100,9 +108,12 @@ def _linked(graph: list[Any], output: int, input: int, direction: str) -> bool:
     return bool(ports) and ports <= linked
 
 
-def _device(graph: list[Any], wanted: str | None, media_class: str) -> str | None:
-    """The node ``wanted`` names exactly, or the first whose name or description contains it; None if not
-    asked. Raises if nothing matches, rather than choosing some other device."""
+def _device(graph: list[Any], wanted: str | Device | None, media_class: str) -> str | None:
+    """The node ``wanted`` names exactly, or the first whose name or description contains it, or the node a
+    `Device` has now; None if not asked. Raises if nothing matches, rather than choosing some other device:
+    `pipewire.DeviceMissing` for a `Device`."""
+    if isinstance(wanted, Device):
+        return pipewire.resolve(graph, wanted)
     if not wanted:
         return None
     if any(pipewire.props(node).get("node.name") == wanted for node in graph):
@@ -129,13 +140,21 @@ def on_one_device(graph: list[Any], *names: str | None) -> bool:
 class EchoCancellation:
     """PipeWire's echo canceller between one microphone and one speaker, for as long as it is open.
 
-    ``microphone`` and ``speaker`` are PipeWire node names, or part of a device's name as `wpctl status` shows
-    it ("shure", "displayport"): by default, PipeWire's default input and output. Use it as an async context
-    manager; then `microphone()` and `speaker()` are the devices to hear and speak through.
+    ``microphone`` and ``speaker`` are PipeWire node names, part of a device's name as `wpctl status` shows
+    it ("shure", "displayport"), or `Device`s: by default, PipeWire's default input and output. Use it as an
+    async context manager; then `microphone()` and `speaker()` are the devices to hear and speak through.
+    ``on_change`` hears, in words, a device gone and the canceller joined to it again.
     """
 
-    def __init__(self, microphone: str | None = None, speaker: str | None = None) -> None:
+    def __init__(
+        self,
+        microphone: str | Device | None = None,
+        speaker: str | Device | None = None,
+        on_change: Callable[[str], None] | None = None,
+    ) -> None:
         self._wanted = microphone, speaker  # found in PipeWire's graph on entering: making this opens nothing
+        self._on_change = on_change
+        self._watching: asyncio.Task | None = None
         self.physical_microphone: str | None = None
         self.physical_speaker: str | None = None
         self.name = f"speech_basis.aec.{os.getpid()}"  # its own, so it never meets another's nodes
@@ -170,6 +189,11 @@ class EchoCancellation:
         return Speaker(f"{self.name}.sink")
 
     async def __aenter__(self) -> "EchoCancellation":
+        await self._load()
+        self._watching = asyncio.create_task(self._watch())
+        return self
+
+    async def _load(self) -> None:
         microphone, speaker = self._choose(await asyncio.to_thread(pipewire.nodes))
         arguments = json.dumps(module_args(self.name, microphone, speaker))
         command = f"load-module libpipewire-module-echo-cancel {arguments}\n"
@@ -189,9 +213,36 @@ class EchoCancellation:
         try:
             await self._wait_ready(process, microphone, speaker)
         except BaseException as error:
-            await self.__aexit__(type(error), error, None)
+            await self._unload(type(error))
             raise
-        return self
+
+    async def _watch(self) -> None:
+        """Look for the devices every `WATCH_SECONDS`; when one has gone, wait for it, then load again."""
+        while True:
+            await asyncio.sleep(WATCH_SECONDS)
+            graph = await asyncio.to_thread(pipewire.nodes)
+            gone = [
+                self._descriptions.get(node) or str(node)
+                for node in self.devices
+                if not any(pipewire.props(item).get("node.name") == node for item in graph)
+            ]
+            if not gone:
+                continue
+            self._tell(f"{' and '.join(gone)} went away; echo cancellation waits for it.")
+            await self._unload(None)
+            while True:
+                try:
+                    await self._load()
+                    break
+                except (pipewire.DeviceMissing, EchoCancellationError):
+                    await asyncio.sleep(WATCH_SECONDS)
+            self._tell(
+                f"Echo cancellation is joined to {' and '.join(map(str, self._descriptions.values()))}."
+            )
+
+    def _tell(self, message: str) -> None:
+        if self._on_change is not None:
+            self._on_change(message)
 
     async def _wait_ready(self, process: asyncio.subprocess.Process, microphone: str, speaker: str) -> None:
         deadline, why = time.monotonic() + READY_SECONDS, "it did not start"
@@ -209,6 +260,13 @@ class EchoCancellation:
     async def __aexit__(self, failing: type[BaseException] | None = None, *_) -> None:
         """Unload the canceller, and check its nodes are gone; that check is not reported over an error
         already on its way out (``failing``), which matters more."""
+        watching, self._watching = self._watching, None
+        if watching is not None:
+            watching.cancel()
+            await asyncio.gather(watching, return_exceptions=True)
+        await self._unload(failing)
+
+    async def _unload(self, failing: type[BaseException] | None) -> None:
         process, self._process = self._process, None
         if process is None:
             return
