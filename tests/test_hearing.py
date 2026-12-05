@@ -226,3 +226,41 @@ async def test_with_on_recognition_error_an_async_for_goes_on_past_a_failed_utte
     async with hearing:
         assert [heard.text async for heard in hearing] == ["Heard."]
     assert [str(error) for error in failures] == ["Parakeet is not reachable."]
+
+
+class NoBargeIn:
+    def segmenter(self):
+        return SileroSegmenter(Loudness(), SileroProfile(end_silence_ms=300, pre_roll_ms=100, barge_in=None))
+
+
+async def told_speech(audio: bytes, hold_at: float | None = None, vad=None) -> tuple[list, list]:
+    """What on_speech was told, and the lines heard; held ``hold_at`` seconds in, if given."""
+    told: list = []
+    asr, vad = Lines("Hello.", "Again."), vad or FakeVAD()
+    async with Hearing(FakeMicrophone(audio), vad, asr, watch_health=False, on_speech=told.append) as h:
+        if hold_at is not None:
+            await asyncio.sleep(hold_at)
+            await h.hold()
+            await asyncio.sleep(len(audio) / 2 / SAMPLE_RATE - hold_at + 0.2)
+            return told, []
+        return told, [line.text async for line in h]
+
+
+async def test_on_speech_is_told_as_each_utterance_begins_and_ends():
+    told, heard = await told_speech(silence(0.2) + tone(0.4) + silence(0.5) + tone(0.4) + silence(0.5))
+    assert told == [True, False, True, False] and heard == ["Hello.", "Again."]
+
+
+async def test_on_speech_is_told_of_speech_too_short_to_be_a_line():
+    told, heard = await told_speech(silence(0.2) + tone(0.1) + silence(0.5))
+    assert told == [True, False] and heard == []
+
+
+async def test_a_hold_without_barge_in_lets_the_speech_under_way_go_and_says_so():
+    told, _ = await told_speech(silence(0.2) + tone(1.0) + silence(0.5), hold_at=0.6, vad=NoBargeIn())
+    assert told == [True, False]
+
+
+async def test_with_barge_in_speech_under_way_at_a_hold_is_carried_and_heard_on():
+    told, _ = await told_speech(silence(0.2) + tone(1.0) + silence(0.5), hold_at=0.6)
+    assert told == [True, False, True, False]  # a candidate while held, taken over, then ended

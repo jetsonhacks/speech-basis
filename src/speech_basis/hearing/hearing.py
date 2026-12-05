@@ -16,6 +16,10 @@ application and what follows the name. Hearing never drops a line that was not: 
 application's to decide. While it must, the application sets ``wake_required``, and a line that was not
 addressed is never held for the rest of it, so the next one ("Juniper, ...") begins a line of its own.
 
+``on_speech`` is told when speech begins (True: the segmenter has begun an utterance) and when it ends
+(False: the utterance ended, was too short to be one, or was let go by a hold or a reopening), for an
+application that does something while someone is talking.
+
 The stream's health is watched (see `health`): a muted microphone is reported, and a stream that stalls or
 stops delivering is reopened, once per episode. ``on_health`` hears each change of state, with what was seen.
 A stream that ends (`MicrophoneStopped`: the device was unplugged, say) waits to be reopened too; if it
@@ -97,6 +101,7 @@ class Hearing:
         on_recognition_error: Callable[[ASRError], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
         on_partial: Callable[[Partial], None] | None = None,
+        on_speech: Callable[[bool], None] | None = None,
     ) -> None:
         self.microphone, self.vad, self.asr, self._clock = microphone, vad, asr, clock
         self._on_recognition_error = on_recognition_error
@@ -115,6 +120,8 @@ class Hearing:
         self.on_interruption: Callable[[Interruption], None] | None = None  # set by speaking, while held
         self._observe = False  # held only to watch (`hold`)
         self.on_partial = on_partial
+        self.on_speech = on_speech
+        self._speaking = False  # as last told to on_speech
         # Set by speaking, while held, when its caller decides what talking over it means: each partial and
         # line said over it, with its utterance's number.
         self.on_overlap: Callable[[Partial | Heard, int], None] | None = None
@@ -194,6 +201,7 @@ class Hearing:
                     self._handle(events)
                     if was and not self.segmenter.speaking and not events:
                         self._queue(_DROPPED)  # too short to be an utterance
+                    self._tell_speech()
             self._queue(_ENDED)
         except Exception as error:  # noqa: BLE001 - handed to whoever is listening, as the line's error
             self._queue(error)
@@ -210,6 +218,14 @@ class Hearing:
                 if isinstance(event, Utterance) and self._held:
                     self._said_over(event)
                 self._queue(event)
+
+    def _tell_speech(self) -> None:
+        """Tell ``on_speech`` if the segmenter has begun or ended an utterance since it was last told."""
+        speaking = self.segmenter.speaking
+        if speaking != self._speaking:
+            self._speaking = speaking
+            if self.on_speech is not None:
+                self.on_speech(speaking)
 
     def _said_over(self, utterance: Utterance) -> None:
         """A line said over speaking has ended, and speaking goes on: hear only someone talking over it again;
@@ -263,12 +279,14 @@ class Hearing:
         async with self._segmenting:
             self._held, self._observe = True, observe
             self._handle(self.segmenter.hold(observe))
+            self._tell_speech()
 
     async def release(self) -> None:
         """The application has stopped speaking: hear as ever. Speech under way is kept as the next line."""
         async with self._segmenting:
             self._held = False
             self._handle(self.segmenter.release())
+            self._tell_speech()
 
     async def _watch(self) -> None:
         """Judge the stream's health twice a second; say when it changes; reopen the stream when it is due."""
@@ -305,6 +323,7 @@ class Hearing:
                 self._read_samples = 0
                 self._let_go.clear()  # a new stream numbers its utterances afresh
                 self._forget_early()
+                self._tell_speech()
             await self._open_when_there()
             self._stopped = None
         finally:

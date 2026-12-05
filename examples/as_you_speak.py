@@ -6,6 +6,9 @@ only lines shows nothing while you talk. With ``partial_every_ms``, the utteranc
 A partial decides nothing. When you stop, the whole utterance is recognized afresh, and that is the line,
 filled pauses taken out. A partial that comes back after its utterance has ended is let go.
 
+It also says the moment it hears you begin (``on_speech``), before any words are recognized: what an
+application would use to stop a sound of its own, or show that it is listening.
+
 Say a long sentence, slowly. Each partial is shown in place, growing, then the line under it. Pause in the
 middle of a sentence ("Tell me about the..."), and the partials of what follows show the two joined: what the
 line will be, if it ends so.
@@ -40,6 +43,14 @@ def show(partial: Partial) -> None:
         print(line, flush=True)
 
 
+def speech(begun: bool) -> None:
+    """Speech has begun, before any word of it is recognized; or it has ended."""
+    if begun and COLOR:  # shown in place, until the first partial takes its place
+        print("\r\033[K" + paint(NOTE, "  (you are speaking)"), end="", flush=True)
+    elif begun:
+        print(paint(NOTE, "  (you are speaking)"), flush=True)
+
+
 async def main(every_ms: int) -> None:
     try:
         await check(PARAKEET)
@@ -48,6 +59,7 @@ async def main(every_ms: int) -> None:
         sys.exit(str(error))
     microphone = default_microphone()
     hearing = Hearing(microphone, vad, ParakeetASR(), on_partial=show, on_recognition_error=not_heard)
+    hearing.on_speech = speech
     async with hearing as heard:
         often = f"every {every_ms} ms of speech" if every_ms else "partials off"
         print(f"Listening on {microphone.description} ({often}). Speak; Ctrl-C stops.\n")

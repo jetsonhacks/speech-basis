@@ -87,6 +87,10 @@ two joined. A partial decides nothing: the whole utterance is recognized afresh,
 default. Every 400 ms is about one recognition in three of Parakeet's 60-80 ms, and since none is cut in
 silence, one is over before the end silence is and never holds up the line.
 
+`Hearing(..., on_speech=...)` is told when speech begins and ends, as the segmenter sees it: before a word is
+recognized, for an application that does something while someone talks (pauses a sound of its own, shows that
+it is listening).
+
 ## The wake word: called by name
 
 `hearing/wake.py` · example `wake_word` · tool `tools/wake_names.py`
