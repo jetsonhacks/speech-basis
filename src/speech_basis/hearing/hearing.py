@@ -28,6 +28,12 @@ While the application speaks with barge-in, hearing is held (`hold`, `release`):
 as speech but someone talking over it (see `barge_in`), and each stage of that is handed to `on_interruption`,
 which speaking sets. A confirmed interruption becomes the next line, from just before its first word.
 
+With ``SileroProfile(partial_every_ms=...)``, the utterance so far is recognized while it is spoken, and each
+`Partial` is handed to ``on_partial`` (see `partials`); ``async for`` still gives whole lines only. Over
+speaking, partials and the whole line are handed to ``on_overlap`` as well, which speaking sets when its
+caller decides what talking over it means (`Speaking.say`'s ``on_overlap``); what it lets go (`let_go`) is
+never a line. A line said over speaking that ends while it still speaks holds hearing again.
+
 Waiting for a line can be cut short, by a timeout or a cancellation: nothing is lost, and the next wait goes
 on where it stopped. An utterance Parakeet cannot recognize (its server stopped, say) is skipped, and
 reported to ``on_recognition_error`` if one is given, so an ``async for`` over hearing goes on; without one,
@@ -45,8 +51,9 @@ from .barge_in import Interruption
 from .fillers import without_filled_pauses
 from .health import CHECK_SECONDS, MISSING, MISSING_RETRY_SECONDS, OK, MicHealth, source_muted
 from .microphone import SAMPLE_RATE, Microphone, MicrophoneStopped
+from .partials import Partial, Partials
 from .unfinished import WAIT_MS, joined, sounds_finished
-from .vad import SileroVAD, Utterance
+from .vad import PartialCut, SileroVAD, Utterance
 from .wake import WakeWord
 
 MAX_WAITING = 32  # utterances heard but not yet taken; the oldest is let go past this
@@ -89,6 +96,7 @@ class Hearing:
         wake: WakeWord | None = None,
         on_recognition_error: Callable[[ASRError], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
+        on_partial: Callable[[Partial], None] | None = None,
     ) -> None:
         self.microphone, self.vad, self.asr, self._clock = microphone, vad, asr, clock
         self._on_recognition_error = on_recognition_error
@@ -105,6 +113,14 @@ class Hearing:
         self._segmenting = asyncio.Lock()  # one feed, hold or release of the segmenter at a time
         self._held = False  # the application is speaking with barge-in
         self.on_interruption: Callable[[Interruption], None] | None = None  # set by speaking, while held
+        self._observe = False  # held only to watch (`hold`)
+        self.on_partial = on_partial
+        # Set by speaking, while held, when its caller decides what talking over it means: each partial and
+        # line said over it, with its utterance's number.
+        self.on_overlap: Callable[[Partial | Heard, int], None] | None = None
+        self._partials = Partials(asr, lambda: self.segmenter.under_way, self._waiting_text, self._partial)
+        self._early: dict[int, asyncio.Task] = {}  # lines said over speaking, recognized as they end
+        self._let_go: set[int] = set()  # utterances never to be lines
         self._read_samples, self._read_at = 0, 0.0
         # Where the lines stand between waits for them, so a cancelled wait loses nothing (see __anext__).
         self._to_recognize: tuple[Utterance, bool] | None = None  # an utterance, and whether it is joined
@@ -136,6 +152,8 @@ class Hearing:
         for task in self._tasks:
             task.cancel()
         await asyncio.gather(*self._tasks, return_exceptions=True)
+        await self._partials.close()
+        self._forget_early()
         try:
             await self.microphone.close()
         finally:
@@ -185,8 +203,54 @@ class Hearing:
             if isinstance(event, Interruption):
                 if self.on_interruption is not None:
                     self.on_interruption(event)
+            elif isinstance(event, PartialCut):
+                if self.on_partial is not None or (self._held and self.on_overlap is not None):
+                    self._partials.cut(event, over_speaking=self._held)
             else:
+                if isinstance(event, Utterance) and self._held:
+                    self._said_over(event)
                 self._queue(event)
+
+    def _said_over(self, utterance: Utterance) -> None:
+        """A line said over speaking has ended, and speaking goes on: hear only someone talking over it again;
+        and recognize the line now, if speaking's caller is to decide on it."""
+        if not self.segmenter.held:
+            self._handle(self.segmenter.hold(self._observe))
+        if self.on_overlap is not None:
+            task = asyncio.get_running_loop().create_task(self._early_line(utterance))
+            task.add_done_callback(lambda done: done.cancelled() or done.exception())  # retrieved, if let go
+            self._early[utterance.number] = task
+
+    async def _early_line(self, utterance: Utterance) -> Transcript:
+        transcript = await self.asr.transcribe(utterance.pcm)
+        heard = self._heard(utterance, transcript, False)
+        if heard is not None and self.on_overlap is not None and utterance.number not in self._let_go:
+            self.on_overlap(heard, utterance.number)
+        return transcript
+
+    def _partial(self, partial: Partial) -> None:
+        if partial.utterance in self._let_go:
+            return
+        if self.on_partial is not None:
+            self.on_partial(partial)
+        if partial.over_speaking and self.on_overlap is not None:
+            self.on_overlap(partial, partial.utterance)
+
+    def _waiting_text(self) -> str | None:
+        """Parakeet's text of the unfinished line waiting for its rest, if one is."""
+        return self._unfinished[1].text if self._unfinished is not None else None
+
+    def let_go(self, utterance: int) -> None:
+        """Utterance number ``utterance``, said over speaking, is not to be a line: what the person said was
+        not for the application (speaking carries on, by its caller's answer)."""
+        self._let_go.add(utterance)
+        if (early := self._early.pop(utterance, None)) is not None:
+            early.cancel()
+
+    def _forget_early(self) -> None:
+        for task in self._early.values():
+            task.cancel()
+        self._early.clear()
 
     @property
     def barge_in(self):
@@ -197,7 +261,7 @@ class Hearing:
         """The application is about to speak with barge-in: only someone talking over it is heard. With
         ``observe``, that is reported and never taken over as a line (`barge_in.OBSERVE`)."""
         async with self._segmenting:
-            self._held = True
+            self._held, self._observe = True, observe
             self._handle(self.segmenter.hold(observe))
 
     async def release(self) -> None:
@@ -239,6 +303,8 @@ class Hearing:
             async with self._segmenting:
                 self.segmenter = self.vad.segmenter()
                 self._read_samples = 0
+                self._let_go.clear()  # a new stream numbers its utterances afresh
+                self._forget_early()
             await self._open_when_there()
             self._stopped = None
         finally:
@@ -273,11 +339,13 @@ class Hearing:
         self._waiting.put_nowait(item)
 
     async def _next(self) -> object:
-        item = await self._waiting.get()  # cancelled, it takes nothing from the queue
-        if isinstance(item, Exception):
-            self._ended = True  # the microphone's reader has stopped: nothing more will come
-            raise item
-        return item
+        while True:
+            item = await self._waiting.get()  # cancelled, it takes nothing from the queue
+            if isinstance(item, Exception):
+                self._ended = True  # the microphone's reader has stopped: nothing more will come
+                raise item
+            if not (isinstance(item, Utterance) and item.number in self._let_go):
+                return item
 
     def __aiter__(self) -> "Hearing":
         return self
@@ -306,7 +374,7 @@ class Hearing:
                 continue
             utterance, joining = self._to_recognize
             try:
-                transcript = await self.asr.transcribe(utterance.pcm)
+                transcript = await self._transcribe(utterance, joining)
             except ASRError as error:
                 self._to_recognize = None  # skipped
                 if self._on_recognition_error is None:
@@ -324,6 +392,15 @@ class Hearing:
                 self._unfinished = (utterance, transcript, joining)
             elif heard := self._heard(utterance, transcript, joining):
                 return heard
+
+    async def _transcribe(self, utterance: Utterance, joining: bool) -> Transcript:
+        """Parakeet's text of ``utterance``: recognized already, if it was said over speaking."""
+        early = None if joining else self._early.get(utterance.number)
+        if early is None:
+            return await self.asr.transcribe(utterance.pcm)
+        transcript = await asyncio.shield(early)  # a cancelled wait leaves it to be taken next time
+        self._early.pop(utterance.number, None)
+        return transcript
 
     async def _rest_came(self, first: Utterance) -> bool:
         """Whether the rest of the unfinished line came within its wait; if it did, the two are to be

@@ -4,4 +4,4 @@ Hearing turns a microphone into clean lines of text; speaking turns text into so
 happens between them belongs to the application. Importing the package opens no device, model or server.
 """
 
-__version__ = "0.2.0.dev2"
+__version__ = "0.2.0.dev3"

@@ -73,6 +73,20 @@ An open line waits 800 ms from its last word for the rest; if the person goes on
 recognized again as one line. A finished line never waits, so the cost is only for open ones, at most the
 full wait. `Hearing(..., wait_for_rest_ms=0)` turns it off.
 
+## Partials: the words as they are said
+
+`hearing/partials.py` · example `as_you_speak`
+
+A line is recognized once its end-of-utterance silence has passed, so a screen that shows only lines shows
+nothing while someone talks. With `SileroProfile(partial_every_ms=400)`, the segmenter cuts the utterance so
+far every 400 ms of speech, once it has 250 ms of it and never in silence, and hearing sends each cut to
+Parakeet: one at a time, a cut that comes while another is out skipped, and a result whose utterance has
+ended let go. Each `Partial` goes to `Hearing(..., on_partial=...)` with its text as written and cleaned, the
+utterance it is part of and the seconds heard; while an unfinished line waits for its rest, it also says the
+two joined. A partial decides nothing: the whole utterance is recognized afresh, and only it is a line. Off by
+default. Every 400 ms is about one recognition in three of Parakeet's 60-80 ms, and since none is cut in
+silence, one is over before the end silence is and never holds up the line.
+
 ## The wake word: called by name
 
 `hearing/wake.py` · example `wake_word` · tool `tools/wake_names.py`
@@ -165,6 +179,13 @@ changes: no lower voice, no stop, and what was said over the application is let 
 way, `Spoken.overlaps` lists each stage seen (candidate, confirmed, lapsed, kept), when what brought it about
 began and when it was decided, so a room's barge-in can be judged before it is turned on (`barge_in
 --observe`).
+
+What counts as being talked over can be the application's: `say(..., barge_in=ACT, on_overlap=hook)`
+(`speaking/overlapping.py`). Then Silero's confirmation no longer stops speaking by itself. The voice is
+lowered as ever, and the hook hears each partial of what is said over it (marked `over_speaking`) and its whole
+line when it ends, and answers `STOP` (the line is the next one heard), `CARRY_ON` (full voice again, and what
+was said is let go, never a line) or `DUCK` (stay lowered). An "okay" said in passing need not cut a sentence
+off. Speech Basis ships no rule for which is which: that is the application's.
 
 ## Recording a conversation
 

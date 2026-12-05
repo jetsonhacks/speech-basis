@@ -12,6 +12,11 @@ Every position is a sample count from the start of the stream; nothing assumes a
 can arrive in pieces of any length. While the application speaks, the segmenter is held (`hold`, `release`):
 nothing starts an utterance then, unless the profile's barge-in hears someone talking over it (`barge_in`).
 
+With ``partial_every_ms``, the utterance so far is cut as a `PartialCut` that often while speech goes on, once
+it has 250 ms of speech, for a transcript shown as it is spoken (see `partials`). Never in silence, so a
+partial's recognition is over before the end-of-utterance silence is, and never holds up the whole line's.
+Speech captured over the application, from a candidate's pre-roll, is cut so too.
+
 The model is fetched by setups/silero.sh, pinned by release and checksum. Needs the `vad` extra (ONNX
 Runtime).
 """
@@ -85,12 +90,23 @@ class SileroProfile:
     pre_roll_ms: int = 300  # kept from before the first speech window
     min_speech_ms: int = 250  # fewer speech windows than this is not an utterance (Silero's own default)
     max_ms: int = 12000  # a longer utterance is cut here
+    partial_every_ms: int = 0  # while speech goes on, the utterance so far this often (0: never)
     barge_in: BargeIn | None = BargeIn()  # while held, who may talk over the application; None: nobody
 
     @property
     def off_threshold(self) -> float:
         """Silero's hysteresis: silence begins only below this."""
         return max(self.threshold - 0.15, 0.01)
+
+
+@dataclass(frozen=True)
+class PartialCut:
+    """The utterance so far, while it is spoken: ``number`` is the utterance it is part of, and ``at`` the
+    stream sample it was cut at."""
+
+    number: int
+    pcm: bytes
+    at: int
 
 
 @dataclass(frozen=True)
@@ -148,6 +164,9 @@ class SileroSegmenter:
         self._captured: bytearray | None = None
         self._carried = False  # a line under way at the hold is a candidate, not yet announced
         self._any_length = False  # begun by an interruption: handed on however short
+        self._partial_every = profile.partial_every_ms * ms
+        self._partial_at = 0  # stream sample of the utterance's last partial, or of its start
+        self._captured_voiced = 0  # samples called speech in what is captured over the application
 
     @property
     def speaking(self) -> bool:
@@ -156,6 +175,14 @@ class SileroSegmenter:
     @property
     def held(self) -> bool:
         return self._held
+
+    @property
+    def under_way(self) -> int | None:
+        """The number of the utterance being heard, or being captured over the application; None between
+        them. A partial of any other is late, and let go."""
+        if self._speech is not None:
+            return self._count
+        return self._count + 1 if self._held and self._captured is not None else None
 
     @property
     def profile(self) -> SileroProfile:
@@ -189,7 +216,7 @@ class SileroSegmenter:
             self._captured, self._any_length = None, False
             if barge is not None and self._speech is not None:
                 barge.carry(self._onset, self._peak)
-                self._captured = self._speech
+                self._captured, self._captured_voiced = self._speech, self._voiced
                 self._count -= 1  # it keeps its number when it is taken over
                 self._carried = True
             self._held, self._observing = True, observe
@@ -237,6 +264,7 @@ class SileroSegmenter:
                 self._start = self.samples - len(self._speech) // 2
                 self._onset, self._last, self._voiced = self.samples - WINDOW, self.samples, WINDOW
                 self._silent_since, self._peak = None, probability
+                self._partial_at = self.samples
                 self._count += 1
             return
         self._speech += raw
@@ -250,19 +278,35 @@ class SileroSegmenter:
         silent = self._silent_since is not None and self.samples - self._silent_since >= self._end
         if silent or len(speaking) // 2 >= self._max:
             self._finish(utterances)
+        elif speech and self._partial_due(self._voiced):
+            utterances.append(PartialCut(self._count, bytes(speaking), self.samples))
+
+    def _partial_due(self, voiced: int) -> bool:
+        """Whether the utterance so far is cut as a partial now: one is due, and it has enough speech."""
+        if (
+            not self._partial_every
+            or voiced < self._min
+            or self.samples - self._partial_at < self._partial_every
+        ):
+            return False
+        self._partial_at = self.samples
+        return True
 
     def _listen_over(self, barge: BargeInDetector, raw: bytes, probability: float, events: list) -> None:
         """Held, and someone may be talking over the application: keep what they say until it is decided."""
         if self._carried:  # the line under way at the hold: a candidate from its own onset
             self._carried = False
             events.append(Interruption(CANDIDATE, barge.start, self._count + 1, self.samples))
+        speech = probability >= self._p.threshold
         if self._captured is not None:
             self._captured += raw
+            self._captured_voiced += WINDOW if speech else 0
         else:
             self._recent = (self._recent + raw)[-self._held_recent :]
         for stage in barge.window(self.samples, probability):
             if stage == CANDIDATE:
                 self._captured, self._recent = bytearray(self._recent), b""
+                self._captured_voiced, self._partial_at = 0, self.samples
                 events.append(Interruption(CANDIDATE, barge.start, self._count + 1, self.samples))
             elif stage == CONFIRMED and self._observing:  # reported, not taken over: its audio is let go
                 self._captured, self._recent = None, b""
@@ -275,6 +319,9 @@ class SileroSegmenter:
                 captured, self._captured = self._captured, None
                 self._recent = bytes(captured or b"")[-self._held_recent :]
                 events.append(Interruption(stage, barge.start, self._count + 1, self.samples))
+        captured = self._captured
+        if self._held and captured is not None and speech and self._partial_due(self._captured_voiced):
+            events.append(PartialCut(self._count + 1, bytes(captured), self.samples))
 
     def _take_over(self, barge: BargeInDetector, speech: bytearray, stage: str) -> Interruption:
         """The candidate's audio, pre-roll and all, is an utterance under way now: the hold is over."""
