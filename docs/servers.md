@@ -120,9 +120,14 @@ the program using the library.
 ### Another machine
 
 A server can run on a bigger machine, with the library on a small one. Start it so that it listens beyond
-127.0.0.1 (each front end takes `--host`), and pass its address to `ParakeetASR` or `PhononTTS` (above).
+`127.0.0.1` (`SPEECH_BASIS_LISTEN_HOST=0.0.0.0 setups/parakeet.sh start`, and likewise
+`setups/phonon.sh start` with the same variable), and pass its address to `ParakeetASR` or `PhononTTS` (above).
 Speech to text sends each utterance as a whole, so the network adds one round trip per line. Text to
 speech streams, so the network adds its delay before the first sound and very little after.
+
+The listen host defaults to `127.0.0.1`; the health check still uses the local address. Stop a running
+server before changing its listen host. The servers have no authentication: expose them only on a trusted
+network. The Parakeet backend stays on loopback; only the HTTP front end listens on the chosen host.
 
 ## For an agent setting this up
 

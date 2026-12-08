@@ -8,6 +8,7 @@
 #   setups/parakeet.sh stop
 #   setups/parakeet.sh status
 #
+# SPEECH_BASIS_LISTEN_HOST: listen address (default 127.0.0.1; 0.0.0.0 for a trusted network).
 # Environment: PARAKEET_PORT (default 8734), PARAKEET_BACKEND_PORT (parakeet.cpp's own server, local only; 8750),
 # PARAKEET_QUANT (by memory: q8_0 above 12 GiB, q4_k on an 8 GB board; or f16), PARAKEET_DEVICE (cpu),
 # PARAKEET_THREADS (default 4), PARAKEET_MIN_LEVEL_DB (default -38; quieter is silence).
@@ -33,6 +34,7 @@ GIB=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 1048576 ))
 QUANT="${PARAKEET_QUANT:-$( (( GIB > 12 )) && echo q8_0 || echo q4_k )}"
 MODEL="$WEIGHTS/tdt-0.6b-v2-$QUANT.gguf"
 URL="http://127.0.0.1:$PORT"
+LISTEN="${SPEECH_BASIS_LISTEN_HOST:-127.0.0.1}"
 
 # The ref and GGUF revision GoBrrr-ai's voice-containers benchmarked on Thor; the patch is theirs too.
 PARAKEET_CPP_REPO=https://github.com/mudler/parakeet.cpp
@@ -93,7 +95,7 @@ cmd_start() {
   mkdir -p "$RUN"
   say "Starting Parakeet on parakeet.cpp ($QUANT${PARAKEET_DEVICE:+, $PARAKEET_DEVICE})"
   setsid nohup python3 "$FRONT" \
-    --binary "$BIN" --model "$MODEL" --port "$PORT" --backend-port "$BACKEND_PORT" \
+    --binary "$BIN" --model "$MODEL" --host "$LISTEN" --port "$PORT" --backend-port "$BACKEND_PORT" \
     --threads "${PARAKEET_THREADS:-4}" --device "${PARAKEET_DEVICE:-cuda}" \
     --min-level-db "${PARAKEET_MIN_LEVEL_DB:--38}" >"$RUN/parakeet.log" 2>&1 &
   python3 "$HERE/server_process.py" record "$RUN/parakeet.pid" "$!"

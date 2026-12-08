@@ -9,6 +9,7 @@
 #   setups/phonon.sh stop
 #   setups/phonon.sh status
 #
+# SPEECH_BASIS_LISTEN_HOST: listen address (default 127.0.0.1; 0.0.0.0 for a trusted network).
 # Environment: PHONON_PORT (default 8747), PHONON_THREADS (default 8), PHONON_QUANT (default q8).
 set -euo pipefail
 
@@ -26,6 +27,7 @@ PORT="${PHONON_PORT:-8747}"
 THREADS="${PHONON_THREADS:-8}"
 QUANT="${PHONON_QUANT:-q8}"
 URL="http://127.0.0.1:$PORT"
+LISTEN="${SPEECH_BASIS_LISTEN_HOST:-127.0.0.1}"
 
 PHONON_REPO=gradium/$MODEL_NAME
 PHONON_REV=8f7a37c94a4c58b04c8287300c53f11d2e208eae
@@ -69,7 +71,7 @@ cmd_start() {
   mkdir -p "$RUN"
   say "Starting Phonon"
   HF_HUB_OFFLINE=1 setsid nohup "$PY" "$FRONT" --model "$MODEL" --model-name "$MODEL_NAME" --catalog "$CATALOG" \
-    --host 127.0.0.1 --port "$PORT" --threads "$THREADS" --quant "$QUANT" \
+    --host "$LISTEN" --port "$PORT" --threads "$THREADS" --quant "$QUANT" \
     >"$RUN/phonon.log" 2>&1 &
   python3 "$HERE/server_process.py" record "$RUN/phonon.pid" "$!"
   local start=$SECONDS
