@@ -1,5 +1,9 @@
 """Phonon text-to-speech over HTTP: one sentence in, its audio out in pieces as Phonon makes them.
 
+`TTS` is what speaking needs of any speech model: a sentence's audio, 16-bit mono PCM at 24 kHz, in pieces
+as it is made, the making stopped when the stream is left. `PhononTTS` is the library's; an application can
+put its own in front of it (one that answers a sentence it has kept from before, say) or bring another.
+
 Phonon makes speech one 80 ms frame at a time, and its server (setups/phonon_server.py) sends each frame as
 soon as it is made: newline-delimited JSON events, ``audio`` with base64 16-bit PCM at 24 kHz, then ``done``,
 or ``error``. So the first sound can play long before the sentence is finished. This client turns those
@@ -17,6 +21,7 @@ import base64
 import json
 import uuid
 from collections.abc import AsyncIterator
+from typing import Protocol, Self
 
 import httpx
 import numpy as np
@@ -36,6 +41,19 @@ GATHER = SAMPLE_RATE // 5  # 200 ms of sound in hand before any is played: see `
 
 class TTSError(RuntimeError):
     """The speech server could not be reached, refused, or reported a failure. The message says which."""
+
+
+class TTS(Protocol):
+    """What speaking makes speech with. Used as an async context manager, open while speaking is."""
+
+    async def __aenter__(self) -> Self: ...
+
+    async def __aexit__(self, *_: object) -> None: ...
+
+    def stream(self, text: str) -> AsyncIterator[bytes]:
+        """``text`` (one sentence) as 16-bit mono PCM at 24 kHz, in pieces as it is made. Leaving the loop
+        early (or being cancelled) stops the making."""
+        ...
 
 
 class PhononTTS:

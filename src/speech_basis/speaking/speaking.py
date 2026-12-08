@@ -31,7 +31,7 @@ from ..hearing.barge_in import ACT, MODES, OFF
 from .overlapping import Listening, Overlap, OverlapHook
 from .sentences import SentenceBuffer
 from .speaker import BYTES_PER_SECOND, Speaker
-from .tts import PhononTTS
+from .tts import TTS
 
 if TYPE_CHECKING:  # hearing is a type here only: speaking never makes one
     from ..hearing.hearing import Hearing
@@ -93,6 +93,7 @@ class Speaking:
 
     ``speaker`` is any `Speaker`: PipeWire's (`PipeWireSpeaker`, `default_speaker`), or an output of the
     application's own; what was heard on an interruption is what it says was heard.
+    ``tts`` is any `TTS`: Phonon's (`PhononTTS`), or one of the application's own in front of it.
     ``normalize`` is a function from a sentence to the text sent for synthesis: by default the English
     pipeline for Phonon (`normalize.phonon`, which needs the `english` extra), or None to send text as
     written.
@@ -103,7 +104,7 @@ class Speaking:
     def __init__(
         self,
         speaker: Speaker,
-        tts: PhononTTS,
+        tts: TTS,
         normalize: Callable[[str], str] | None = _ENGLISH,  # type: ignore[assignment]
         hearing: "Hearing | None" = None,
         clock: Callable[[], float] = time.monotonic,
@@ -141,6 +142,7 @@ class Speaking:
         on_sentence: Callable[[Sentence], None] | None = None,
         barge_in: str | bool = OFF,
         on_overlap: OverlapHook | None = None,
+        as_written: bool = False,
     ) -> Spoken:
         """Speak ``text``, a string or an async iterator of pieces of it, and return what was said.
 
@@ -150,6 +152,9 @@ class Speaking:
         ``on_overlap``, what was said over it decides (`overlapping`). Returns once the last
         sound has played, or once it was interrupted. If synthesis or the speaker fails, or the caller
         cancels, the speaker is silenced at once and the error (or cancellation) is raised.
+
+        With ``as_written``, each sentence is sent to the speech model exactly as written, not normalized:
+        text already written to be said (a script's recitation, say), in this call only.
         """
         mode = ACT if barge_in is True else OFF if barge_in is False else barge_in
         if mode not in MODES:
@@ -170,7 +175,7 @@ class Speaking:
         if listening is not None:
             await listening.start()
         tasks = [
-            asyncio.create_task(self._cut(text, spoken, sentences)),
+            asyncio.create_task(self._cut(text, spoken, sentences, as_written)),
             asyncio.create_task(self._synthesize(sentences, audio)),
             asyncio.create_task(self._play(audio, spoken, on_sentence)),
         ]
@@ -228,20 +233,23 @@ class Speaking:
         await self.speaker.stop()
         await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def _cut(self, text: str | AsyncIterable[str], spoken: Spoken, sentences: asyncio.Queue) -> None:
-        """Text, as it arrives, into whole sentences, each normalized and queued for synthesis."""
+    async def _cut(
+        self, text: str | AsyncIterable[str], spoken: Spoken, sentences: asyncio.Queue, as_written: bool
+    ) -> None:
+        """Text, as it arrives, into whole sentences, each normalized (unless ``as_written``) and queued for
+        synthesis."""
         buffer = SentenceBuffer()
         async for piece in _pieces(text):
             for sentence in buffer.add(piece):
-                await sentences.put(self._sentence(sentence, spoken))
+                await sentences.put(self._sentence(sentence, spoken, as_written))
         if rest := buffer.flush():
-            await sentences.put(self._sentence(rest, spoken))
+            await sentences.put(self._sentence(rest, spoken, as_written))
         await sentences.put(None)
 
-    def _sentence(self, text: str, spoken: Spoken) -> Sentence:
+    def _sentence(self, text: str, spoken: Spoken, as_written: bool) -> Sentence:
         if spoken.first_sentence_at is None:
             spoken.first_sentence_at = self._clock()
-        sentence = Sentence(text, self._said(text))
+        sentence = Sentence(text, text if as_written else self._said(text))
         spoken.sentences.append(sentence)
         return sentence
 

@@ -146,7 +146,8 @@ rewrites a rule-based normalizer would misread (phone numbers, addresses, versio
 for numbers, dates, times, money and units, then tidying for what Phonon says badly (it garbles
 "twenty-ninth", and mumbles "a m"). `Pipeline.trace` shows what each stage changed. An application adds the
 names and terms of its own subject as a stage of its own (`phonon(words=[...])`). Only what is sent to the
-speech model changes; the text as written is kept, and shown.
+speech model changes; the text as written is kept, and shown. Text already written to be said, a script's recitation say, is
+sent as written for that call alone: `say(text, as_written=True)`, still cut into sentences.
 
 ## Voices
 
@@ -170,7 +171,9 @@ second ahead of the clock, so it can stop almost at once. The speaker is anythin
 written, lowers its level, stops, and says how much has been heard (`Speaker`): PipeWire's is the library's
 own (`PipeWireSpeaker`), and an application with another way to play (a robot's own audio pipeline) brings
 its own. An output that knows it adds a delay after the clock counts it, so what was heard on an
-interruption is what reached the room.
+interruption is what reached the room. The speech model is likewise anything that streams a sentence's
+audio as it is made (`TTS`): Phonon's client is the library's (`PhononTTS`), and an application can put
+one of its own in front of it, one that answers a sentence it kept from before, without the library knowing.
 
 Each sentence Phonon makes begins with a click (its decoder starting) and a moment of quiet, and ends with
 two thirds of a second of silence. Played as made, a reply pops at its start and pauses most of a second

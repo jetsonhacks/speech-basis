@@ -170,3 +170,43 @@ async def test_a_slow_cleanup_does_not_keep_the_old_speech_playing():
 async def test_english_normalization_is_the_default():
     spoken = await Speaking(FakeSpeaker(), FakeTTS()).say("It costs $3.50.")
     assert spoken.sentences[0].said == "It costs three dollars and fifty cents."
+
+
+async def test_a_line_said_as_written_reaches_the_speech_model_unnormalized_in_its_sentences():
+    tts = FakeTTS()
+    talk = speaking(tts, normalize=str.upper)
+    spoken = await talk.say("It is 3 pm. See you then.", as_written=True)
+    assert tts.sent == ["It is 3 pm.", "See you then."]  # cut into sentences, each sent as written
+    assert [sentence.said for sentence in spoken.sentences] == tts.sent
+    await talk.say("Back to normal.")
+    assert tts.sent[-1] == "BACK TO NORMAL."  # in that call only
+
+
+class Kept:
+    """An application's TTS in front of another: a sentence it has kept is answered from what it kept."""
+
+    def __init__(self, tts, kept: dict[str, bytes]) -> None:
+        self.tts, self.kept, self.answered = tts, kept, []
+
+    async def __aenter__(self):
+        await self.tts.__aenter__()
+        return self
+
+    async def __aexit__(self, *_):
+        await self.tts.__aexit__(None, None, None)
+
+    async def stream(self, text: str):
+        if text in self.kept:
+            self.answered.append(text)
+            yield self.kept[text]
+            return
+        async for pcm in self.tts.stream(text):
+            yield pcm
+
+
+async def test_speaking_takes_a_tts_of_the_application_s_own_in_front_of_the_speech_model():
+    phonon = FakeTTS()
+    kept = Kept(phonon, {"Once upon a time.": bytes(round(0.5 * BYTES_PER_SECOND))})
+    spoken = await speaking(kept).say("Once upon a time. The end.", as_written=True)
+    assert kept.answered == ["Once upon a time."] and phonon.sent == ["The end."]
+    assert [round(sentence.seconds, 2) for sentence in spoken.sentences] == [0.5, 0.2]
