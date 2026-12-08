@@ -298,8 +298,10 @@ class Speaking:
                 playing, sentence.starts_at = sentence, self.speaker.written_seconds
                 if on_sentence is not None:
                     on_sentence(sentence)
-            await self.speaker.write(pcm)
+            # Counted as it goes to the speaker, which may take a while to write a long piece: a stop
+            # meanwhile finds the sentence begun, and what of it was heard is what the speaker says played.
             sentence.seconds += len(pcm) / BYTES_PER_SECOND
+            await self.speaker.write(pcm)
         await self.speaker.finish()
         spoken.finished_at = self._clock()
 

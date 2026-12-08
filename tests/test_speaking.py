@@ -158,6 +158,43 @@ async def test_interrupting_say_silences_the_speaker_and_returns_what_was_heard(
     assert talk.interrupt() is False  # nothing is being said now
 
 
+class LongPieceTTS(FakeTTS):
+    """Each sentence's audio is one piece of a second, as a speech model may give it."""
+
+    async def stream(self, text: str):
+        self.sent.append(text)
+        yield bytes(BYTES_PER_SECOND)
+
+
+class PlayingSpeaker(FakeSpeaker):
+    """Writes a piece over ``pace`` seconds, as a paced speaker does, and says what has played as it goes."""
+
+    def __init__(self, pace: float) -> None:
+        super().__init__(pace)
+        self.writing_since: float | None = None
+
+    @property
+    def played_seconds(self) -> float:
+        playing = time.monotonic() - self.writing_since if self.writing_since is not None else 0.0
+        return self.written_seconds + playing
+
+    async def write(self, pcm: bytes):
+        self.writing_since = time.monotonic()
+        await super().write(pcm)
+        self.writing_since = None
+
+
+async def test_a_sentence_interrupted_while_its_piece_is_written_was_heard_in_part():
+    speaker = PlayingSpeaker(pace=1.0)
+    talk = speaking(LongPieceTTS(), speaker)
+    saying = asyncio.create_task(talk.say("One. Two."))
+    await asyncio.sleep(0.3)  # "One." is a third heard, its write still under way
+    talk.interrupt()
+    spoken = await saying
+    assert spoken.heard_text == "One."
+    assert 0.2 < spoken.sentences[0].heard_seconds < 0.5
+
+
 async def test_interrupt_changes_nothing_when_nothing_is_said():
     talk = speaking()
     assert talk.interrupt() is False
