@@ -22,6 +22,10 @@ the delay after the clock that the output is known to add, the device's own (0 u
 written is heard that much later, and `played_seconds` and `finish` count it. Speaking ducks to it
 while someone may be talking over it. A change of level is a 10 ms ramp, not a step: a step mid-waveform is
 a click.
+
+`quiet_after_stop` estimates how long after `stop` returns the room goes quiet: what PipeWire still held
+(`BUFFER_SECONDS`) and the output's own latency. An output of the application's own may say the same, for
+`Spoken.quiet_at`; one that does not is taken to go quiet as `stop` returns.
 """
 
 import asyncio
@@ -40,7 +44,8 @@ if TYPE_CHECKING:
 
 BYTES_PER_SECOND = SAMPLE_RATE * 2  # 16-bit mono
 LEAD_SECONDS = 0.25  # written ahead of the clock: what stop can still let through
-LATENCY = "30ms"  # PipeWire's buffer for the stream: short, so stop is quick
+BUFFER_SECONDS = 0.03  # PipeWire's buffer for the stream: short, so stop is quick
+LATENCY = f"{round(BUFFER_SECONDS * 1000)}ms"  # as pw-play takes it
 RAMP = SAMPLE_RATE // 100  # 10 ms from one gain to the next
 CLOCK_STEP_SECONDS = 0.02  # how often a wait reads the clock again
 
@@ -184,6 +189,12 @@ class PipeWireSpeaker:
     def written_seconds(self) -> float:
         """How much has been written since the current stretch of audio began."""
         return self._written
+
+    @property
+    def quiet_after_stop(self) -> float:
+        """Seconds after `stop` returns until the room is quiet, estimated: PipeWire's buffer, and
+        `output_latency`."""
+        return BUFFER_SECONDS + self.output_latency
 
     @property
     def played_seconds(self) -> float:

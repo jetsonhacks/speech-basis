@@ -326,3 +326,26 @@ async def test_leaving_a_stretch_waits_until_all_is_heard_even_when_cancelled_or
     assert speaker.finished == 2
     await talk.say("Three.")  # outside a stretch, say waits to be heard again
     assert speaker.finished == 3
+
+
+async def test_an_interrupted_say_says_when_the_speaker_was_silenced_and_the_room_went_quiet(tmp_path):
+    speaker = PipeWireSpeaker(command=["sh", "-c", f"cat > {tmp_path / 'out'}"], output_latency=0.1)
+    async with Speaking(speaker, FakeTTS(), normalize=None) as talk:
+        heard_out = await talk.say("One.")
+        saying = asyncio.create_task(talk.say(arriving("Two. ", "Three.", gap=1.0)))
+        await asyncio.sleep(0.1)
+        asked = time.monotonic()
+        talk.interrupt()
+        stopped = await saying
+    assert heard_out.stopped_at is None and heard_out.quiet_at is None  # nothing was stopped
+    assert stopped.stopped_at is not None and asked <= stopped.stopped_at < asked + 0.1
+    assert stopped.quiet_at == pytest.approx(stopped.stopped_at + 0.03 + 0.1)  # buffer, latency
+
+
+async def test_a_speaker_that_does_not_say_when_it_goes_quiet_is_quiet_as_it_stops():
+    talk = speaking(speaker=FakeSpeaker(pace=0.05))
+    saying = asyncio.create_task(talk.say("One. Two. Three."))
+    await asyncio.sleep(0.07)
+    talk.interrupt()
+    stopped = await saying
+    assert stopped.quiet_at == stopped.stopped_at is not None

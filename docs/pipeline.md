@@ -202,7 +202,9 @@ People interrupt. With `say(text, barge_in=ACT)`, hearing listens while the appl
 someone may be talking, the application lowers its voice; once they clearly are (160 ms of speech), it stops,
 and what they said, from just before their first word, is hearing's next line. A cough or a stray word that
 falls quiet within 64 ms lets the voice come back up. `Spoken` says how much of each sentence was heard
-(`heard_text`): a conversation's history should keep what the person heard, not what was planned. Barge-in
+(`heard_text`): a conversation's history should keep what the person heard, not what was planned. It also
+says when the speaker was silenced (`stopped_at`) and when the room is estimated to have gone quiet
+(`quiet_at`: that, plus what the output still held, PipeWire's 30 ms buffer and the output's own latency). Barge-in
 needs echo cancellation, or the application's own voice would interrupt it.
 
 `barge_in` is `OFF`, `OBSERVE` or `ACT` (True is `ACT`). With `OBSERVE`, the same detector runs and nothing

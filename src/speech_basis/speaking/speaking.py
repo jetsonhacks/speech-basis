@@ -15,7 +15,8 @@ took. The text an application gave is never changed; only what Phonon reads is.
 With ``say(text, barge_in=ACT)``, a person can talk over it. Speaking holds hearing (see `hearing.barge_in`):
 while someone may be talking, it lowers its voice; once they clearly are, it stops at once, and `Spoken`
 says it was interrupted and how much of each sentence had been heard, so the application knows what the
-person heard. What they said is hearing's next line, from just before their first word. With
+person heard, and when the speaker was silenced and the room estimated to have gone quiet (`stopped_at`,
+`quiet_at`). What they said is hearing's next line, from just before their first word. With
 ``barge_in=OBSERVE`` the same is detected and changes nothing: no lower voice, no stop, and what was said over
 it is let go. Either way `Spoken.overlaps` lists each stage seen, with its times, to judge barge-in by. With
 ``on_overlap``, the words said over it decide whether it stops (see `overlapping`).
@@ -83,6 +84,8 @@ class Spoken:
     finished_at: float | None = None  # the last audio had played (in a stretch: was written)
     underruns: int = 0  # gaps where the speaker ran out of audio
     interrupted: bool = False  # it stopped before the end: someone talked over it, or `interrupt` was called
+    stopped_at: float | None = None  # interrupted: when the speaker's `stop` returned
+    quiet_at: float | None = None  # interrupted: when the room went quiet, estimated (`quiet_after_stop`)
     overlaps: list[Overlap] = field(default_factory=list)  # each stage of talking over it, with barge-in
 
     @property
@@ -287,7 +290,8 @@ class Speaking:
             if await self._until_done_or(stops, tasks):
                 spoken.interrupted = True
                 played = self.speaker.played_seconds
-                await self._silence(tasks)
+                spoken.stopped_at = await self._silence(tasks)
+                spoken.quiet_at = spoken.stopped_at + getattr(self.speaker, "quiet_after_stop", 0.0)
                 _heard(spoken, played)
                 if listening is None or listening.failure is None:
                     return spoken
@@ -330,15 +334,18 @@ class Speaking:
             return False
         return True
 
-    async def _silence(self, tasks: list[asyncio.Task]) -> None:
+    async def _silence(self, tasks: list[asyncio.Task]) -> float:
         """Stop the speaker first, then wait for the steps to clean up: a slow cleanup (asking Phonon to stop
-        making the rest, closing the text's stream) must not keep the old text playing."""
+        making the rest, closing the text's stream) must not keep the old text playing. Returns when the
+        speaker's `stop` returned."""
         sounding, self._sounding = self._sounding, None  # a sound in the gap, silenced with the words
         tasks = tasks + [sounding] if sounding is not None else tasks
         for task in tasks:
             task.cancel()
         await self.speaker.stop()
+        stopped_at = self._clock()
         await asyncio.gather(*tasks, return_exceptions=True)
+        return stopped_at
 
     async def _cut(
         self, text: str | AsyncIterable[str], spoken: Spoken, sentences: asyncio.Queue, as_written: bool
