@@ -5,15 +5,15 @@ import time
 
 import numpy as np
 
-from speech_basis.speaking.speaker import BYTES_PER_SECOND, LEAD_SECONDS, RAMP, Speaker, pw_play
+from speech_basis.speaking.speaker import BYTES_PER_SECOND, LEAD_SECONDS, RAMP, PipeWireSpeaker, pw_play
 
 
 def silence(seconds: float) -> bytes:
     return bytes(round(seconds * BYTES_PER_SECOND) // 2 * 2)
 
 
-def file_speaker(path) -> Speaker:
-    return Speaker(command=["sh", "-c", f"cat > {path}"])
+def file_speaker(path) -> PipeWireSpeaker:
+    return PipeWireSpeaker(command=["sh", "-c", f"cat > {path}"])
 
 
 def test_the_player_is_pw_play_reading_raw_pcm_and_ends_with_this_program():
@@ -81,3 +81,16 @@ async def test_a_change_of_level_is_a_ramp_not_a_click(tmp_path):
     ducked = played[2400:]
     assert played[2399] == 10000 and ducked[-1] == 2500
     assert np.abs(np.diff(ducked[: RAMP + 1].astype(int))).max() < 100  # 10 ms down, never a step of 7500
+
+
+async def test_an_output_s_own_latency_is_heard_after_the_clock(tmp_path):
+    speaker = PipeWireSpeaker(command=["sh", "-c", f"cat > {tmp_path / 'out'}"], output_latency=0.2)
+    async with speaker:
+        await speaker.write(silence(0.1))
+        assert speaker.played_seconds == 0.0  # still on its way to the room
+        await asyncio.sleep(0.35)
+        assert speaker.played_seconds == 0.1
+        await speaker.write(silence(0.1))
+        started = time.monotonic()
+        await speaker.finish()
+        assert time.monotonic() - started >= 0.2  # what was written, and the latency after it

@@ -91,6 +91,8 @@ _ENGLISH = object()  # normalize's default: the English pipeline, if the `englis
 class Speaking:
     """Speaks text on ``speaker`` with ``tts``, normalizing each sentence first.
 
+    ``speaker`` is any `Speaker`: PipeWire's (`PipeWireSpeaker`, `default_speaker`), or an output of the
+    application's own; what was heard on an interruption is what it says was heard.
     ``normalize`` is a function from a sentence to the text sent for synthesis: by default the English
     pipeline for Phonon (`normalize.phonon`, which needs the `english` extra), or None to send text as
     written.

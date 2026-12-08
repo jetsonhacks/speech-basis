@@ -5,7 +5,7 @@ import asyncio
 
 import pytest
 
-from speech_basis.speaking.speaker import BYTES_PER_SECOND, Speaker
+from speech_basis.speaking.speaker import BYTES_PER_SECOND, PipeWireSpeaker
 from speech_basis.speaking.speaking import Speaking
 from speech_basis.speaking.tts import PhononTTS, TTSError
 
@@ -20,7 +20,7 @@ async def arriving(*pieces: str, gap: float):
 
 async def test_streamed_text_is_spoken_sentence_by_sentence(tmp_path):
     out = tmp_path / "speech.pcm"
-    async with Speaking(Speaker(command=["sh", "-c", f"cat > {out}"]), PhononTTS()) as speaking:
+    async with Speaking(PipeWireSpeaker(command=["sh", "-c", f"cat > {out}"]), PhononTTS()) as speaking:
         text = arriving(
             "It costs $3.50 at 10:30. ", "The second sentence ", "arrives a little later.", gap=0.5
         )
@@ -36,7 +36,7 @@ async def test_streamed_text_is_spoken_sentence_by_sentence(tmp_path):
 
 
 async def test_an_unknown_voice_is_refused_with_the_server_s_words(tmp_path):
-    speaker = Speaker(command=["sh", "-c", f"cat > {tmp_path / 'speech.pcm'}"])
+    speaker = PipeWireSpeaker(command=["sh", "-c", f"cat > {tmp_path / 'speech.pcm'}"])
     async with Speaking(speaker, PhononTTS(voice="Nobody")) as speaking:
         with pytest.raises(TTSError, match="unknown voice"):
             await speaking.say("Hello.")

@@ -32,7 +32,7 @@ from .audio import SPEAKING_RATE as RATE
 
 if TYPE_CHECKING:  # devices are types here only: a recording never opens one
     from .hearing.microphone import Microphone
-    from .speaking.speaker import Speaker
+    from .speaking.speaker import PipeWireSpeaker
 
 HELD_SECONDS = 1.0  # not yet written: the microphone's pieces come a little late, the speaker's a lead early
 JUMP_SECONDS = 0.1  # a microphone piece this far from where the last one ended begins a new stretch
@@ -46,7 +46,7 @@ class Recording:
         self,
         path: str | Path | None,
         microphone: "Microphone | None" = None,
-        speaker: "Speaker | None" = None,
+        speaker: "PipeWireSpeaker | None" = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.path = Path(path) if path is not None else None

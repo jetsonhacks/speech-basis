@@ -32,7 +32,7 @@ from typing import Any
 from . import pipewire
 from .hearing.microphone import Microphone
 from .pipewire import Device
-from .speaking.speaker import Speaker
+from .speaking.speaker import PipeWireSpeaker
 
 READY_SECONDS = 8.0  # how long the canceller may take to appear and link
 GONE_SECONDS = 5.0
@@ -184,9 +184,9 @@ class EchoCancellation:
         heard = self._descriptions.get(self.physical_microphone, "")
         return Microphone(f"{self.name}.source", f"{heard}, with echo cancellation")
 
-    def speaker(self) -> Speaker:
+    def speaker(self) -> PipeWireSpeaker:
         """The speaker, played through the canceller so it knows what to take out."""
-        return Speaker(f"{self.name}.sink")
+        return PipeWireSpeaker(f"{self.name}.sink")
 
     async def __aenter__(self) -> "EchoCancellation":
         await self._load()

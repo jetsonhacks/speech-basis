@@ -166,7 +166,11 @@ without knowing how one model names its voices; a voice is asked for by its name
 Phonon, a small speech model running on the CPU, makes speech 80 ms at a time and sends each piece as it is
 made, so a sentence's first sound plays long before its last is made. Phonon starts on the next sentence as
 soon as the one before it is made, so it stays ahead of the speaker. The speaker writes only a quarter of a
-second ahead of the clock, so it can stop almost at once.
+second ahead of the clock, so it can stop almost at once. The speaker is anything that plays 16-bit mono audio at 24 kHz as
+written, lowers its level, stops, and says how much has been heard (`Speaker`): PipeWire's is the library's
+own (`PipeWireSpeaker`), and an application with another way to play (a robot's own audio pipeline) brings
+its own. An output that knows it adds a delay after the clock counts it, so what was heard on an
+interruption is what reached the room.
 
 Each sentence Phonon makes begins with a click (its decoder starting) and a moment of quiet, and ends with
 two thirds of a second of silence. Played as made, a reply pops at its start and pauses most of a second

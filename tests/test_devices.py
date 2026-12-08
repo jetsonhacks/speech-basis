@@ -20,7 +20,7 @@ from speech_basis.hearing.health import MISSING, OK
 from speech_basis.hearing.hearing import Hearing
 from speech_basis.hearing.microphone import Microphone
 from speech_basis.pipewire import INPUT, OUTPUT, Device, DeviceMissing
-from speech_basis.speaking.speaker import Speaker
+from speech_basis.speaking.speaker import PipeWireSpeaker
 
 THOR = json.loads((Path(__file__).parent / "fixtures" / "pw_dump_thor.json").read_text())
 EARPODS = "alsa_card.usb-Apple__Inc._EarPods_F1659DCWJ5-00"
@@ -100,7 +100,7 @@ def test_a_device_is_plain_data_to_save():
 
 async def test_a_speaker_whose_device_is_missing_raises_naming_it(monkeypatch):
     monkeypatch.setattr(pipewire, "nodes", lambda: without_card(THOR, EARPODS))
-    speaker = Speaker(Device(EARPODS, OUTPUT, "x", "EarPods Analog Stereo"))
+    speaker = PipeWireSpeaker(Device(EARPODS, OUTPUT, "x", "EarPods Analog Stereo"))
     with pytest.raises(DeviceMissing, match="EarPods Analog Stereo"):
         await speaker.open()
 

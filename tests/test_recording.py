@@ -6,7 +6,7 @@ import numpy as np
 
 from speech_basis.audio import HEARING_RATE
 from speech_basis.recording import HELD_SECONDS, RATE, Recording
-from speech_basis.speaking.speaker import Speaker
+from speech_basis.speaking.speaker import PipeWireSpeaker
 
 
 class Clock:
@@ -66,7 +66,7 @@ async def test_what_an_interruption_cut_off_is_not_in_the_recording(tmp_path):
 
 
 async def test_the_speaker_hands_the_recording_what_it_plays_and_when(tmp_path):
-    speaker = Speaker(command=["sh", "-c", f"cat > {tmp_path / 'played'}"])
+    speaker = PipeWireSpeaker(command=["sh", "-c", f"cat > {tmp_path / 'played'}"])
     async with speaker, Recording(tmp_path / "demo.wav", speaker=speaker):
         await speaker.write(tone(2000, 0.3, RATE))
         await speaker.finish()

@@ -30,7 +30,7 @@ from speech_basis.hearing.asr import ParakeetASR
 from speech_basis.hearing.microphone import Microphone
 from speech_basis.hearing.vad import SileroVAD, VadUnavailable
 from speech_basis.servers import PARAKEET, PHONON, ServerUnavailable, check
-from speech_basis.speaking.speaker import Speaker
+from speech_basis.speaking.speaker import PipeWireSpeaker
 from speech_basis.speaking.speaking import Speaking
 from speech_basis.speaking.tts import PhononTTS
 
@@ -51,7 +51,7 @@ def level_db(pcm: bytes) -> float:
     return float(20 * np.log10(np.sqrt(np.mean(samples**2)) + 1e-9))
 
 
-async def overheard(microphone: Microphone, speaker: Speaker, vad: SileroVAD) -> Overheard:
+async def overheard(microphone: Microphone, speaker: PipeWireSpeaker, vad: SileroVAD) -> Overheard:
     """Play the sentence on ``speaker`` while recording ``microphone``; what was heard in the recording."""
     recording = bytearray()
 
@@ -102,7 +102,7 @@ async def main(wanted_microphone: str | None, wanted_speaker: str | None) -> Non
     if not microphone or not speaker:
         sys.exit("No microphone or speaker matches; `wpctl status` lists them.")
     print(f"Microphone: {pipewire.description(graph, microphone)}")
-    print(f"Speaker:    {pipewire.description(graph, speaker)}\n")
+    print(f"PipeWireSpeaker:    {pipewire.description(graph, speaker)}\n")
     if on_one_device(graph, microphone, speaker):
         print(
             "These are one device, a headset: its microphone cannot hear its earpiece, so there is no echo."
@@ -110,7 +110,7 @@ async def main(wanted_microphone: str | None, wanted_speaker: str | None) -> Non
         print("Choose a loudspeaker with --speaker (part of its name, as `wpctl status` lists it).")
         return
     print(f'Playing: "{SENTENCE}" Stay quiet.\n')
-    show("Without echo cancellation", await overheard(Microphone(microphone), Speaker(speaker), vad))
+    show("Without echo cancellation", await overheard(Microphone(microphone), PipeWireSpeaker(speaker), vad))
     async with EchoCancellation(microphone, speaker) as aec:
         show("With echo cancellation", await overheard(aec.microphone(), aec.speaker(), vad))
 

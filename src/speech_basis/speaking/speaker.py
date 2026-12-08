@@ -1,4 +1,9 @@
-"""The speaker: PCM written to a PipeWire output, a short lead ahead of the clock, so it can stop at once.
+"""The speaker: what speaking plays its audio on, and PipeWire's, written a short lead ahead so it can stop.
+
+`Speaker` is what `Speaking` needs of any output: 16-bit mono PCM at 24 kHz written as it comes, a level it
+can lower (`gain`), stopping at once, waiting for what was written to be heard, and how much of it has been
+heard by now. An output that plays another way (through a robot's own audio pipeline, say) is a `Speaker` of
+its own, converting to what its device takes. `PipeWireSpeaker` is the one the library has.
 
 Audio is written to ``pw-play``, PipeWire's player, as raw 16-bit mono PCM at 24 kHz; PipeWire converts it
 to whatever the device plays. Writing everything at once would be simplest, but then nothing could stop it:
@@ -8,7 +13,9 @@ piece at a time, and `stop` silences it after at most that lead and PipeWire's o
 When the audio runs out before the next piece arrives (synthesis fell behind), the speaker has a gap: it is
 counted in `underruns`, and the clock starts again when audio resumes, so the lead stays the same.
 
-`gain` lowers the level of what is written from now on (1 is full): heard a lead later. Speaking ducks to it
+`gain` lowers the level of what is written from now on (1 is full): heard a lead later. `output_latency` is
+the delay after the clock that the output is known to add, the device's own (0 unless told): what was
+written is heard that much later, and `played_seconds` and `finish` count it. Speaking ducks to it
 while someone may be talking over it. A change of level is a 10 ms ramp, not a step: a step mid-waveform is
 a click.
 """
@@ -16,7 +23,7 @@ a click.
 import asyncio
 import time
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
@@ -42,7 +49,40 @@ def pw_play(target: str | None = None) -> list[str]:
     return pipewire.guarded([*command, "-"])
 
 
-class Speaker:
+class Speaker(Protocol):
+    """What speaking plays on. Its audio is always 16-bit mono PCM at 24 kHz; an output converts it for its
+    device. One task writes at a time."""
+
+    gain: float  # the level from now on (1 is full), as soon as the output can apply it
+    underruns: int  # gaps so far, where the audio ran out before more came
+
+    async def open(self) -> None:
+        """Be ready to play; kept open between sentences."""
+
+    async def write(self, pcm: bytes) -> None:
+        """Play ``pcm`` after what was written before it, waiting as the output needs to."""
+
+    async def finish(self) -> None:
+        """Wait until what was written has been heard."""
+
+    async def stop(self) -> None:
+        """Silence the output now: what it still held is dropped."""
+
+    async def close(self) -> None:
+        """Let what was written be heard, then close."""
+
+    @property
+    def written_seconds(self) -> float:
+        """Seconds written since the current stretch of audio began."""
+        ...
+
+    @property
+    def played_seconds(self) -> float:
+        """Seconds of what was written heard by now: what an interruption let through."""
+        ...
+
+
+class PipeWireSpeaker:
     """One PipeWire output, opened by `open` (or ``async with``) and kept open between sentences.
 
     `write` waits, as it must, to stay a lead ahead of the clock; `stop` drops what is still to be heard;
@@ -56,12 +96,14 @@ class Speaker:
         target: str | Device | None = None,
         command: Sequence[str] | None = None,
         clock: Callable[[], float] = time.monotonic,
+        output_latency: float = 0.0,
     ) -> None:
         self.device = target if isinstance(target, Device) else None
         self.target = None if isinstance(target, Device) else target
         self._given = list(command) if command is not None else None
         self._command = self._given if self._given is not None else pw_play(self.target)
         self._clock = clock
+        self.output_latency = output_latency  # seconds after the clock that the output adds, if known
         self._process: asyncio.subprocess.Process | None = None
         self._began: float | None = None  # when the current stretch of audio began to play
         self._written = 0.0  # seconds written since then
@@ -71,7 +113,7 @@ class Speaker:
         self.gain = 1.0  # the level of what is written from now on
         self._level = 1.0  # the gain the last piece ended at
 
-    async def __aenter__(self) -> "Speaker":
+    async def __aenter__(self) -> "PipeWireSpeaker":
         await self.open()
         return self
 
@@ -142,15 +184,15 @@ class Speaker:
 
     @property
     def played_seconds(self) -> float:
-        """How much of what was written has played by now, by the clock."""
+        """How much of what was written has been heard by now: by the clock, less `output_latency`."""
         if self._began is None:
             return 0.0
-        return max(0.0, min(self._written, self._clock() - self._began))
+        return max(0.0, min(self._written, self._clock() - self._began - self.output_latency))
 
     async def finish(self) -> None:
-        """Wait until everything written has played (by the clock, as the device's own delay is unknown)."""
+        """Wait until everything written has been heard (by the clock, and `output_latency` after it)."""
         if self._began is not None:
-            left = self._began + self._written - self._clock()
+            left = self._began + self._written + self.output_latency - self._clock()
             if left > 0:
                 await asyncio.sleep(left)
         self._began, self._written = None, 0.0
@@ -180,6 +222,6 @@ class Speaker:
                 await process.wait()
 
 
-def default_speaker() -> Speaker:
+def default_speaker() -> PipeWireSpeaker:
     """The speaker to use: PipeWire's default output."""
-    return Speaker()
+    return PipeWireSpeaker()

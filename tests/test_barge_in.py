@@ -180,3 +180,23 @@ async def test_observing_reports_what_acting_does_on_the_same_audio_and_lets_it_
         assert one.utterance == other.utterance
         assert one.decided_at - one.began_at == pytest.approx(other.decided_at - other.began_at, abs=0.05)
     assert len(heard_acting) == 1 and heard_observing == []  # what was said over it is let go
+
+
+class LateSpeaker(FakeSpeaker):
+    """An output whose sound is heard ``latency`` seconds after it is written, as a robot's speaker is."""
+
+    def __init__(self, latency: float, pace: float = 0.1) -> None:
+        super().__init__(pace)
+        self.latency = latency
+
+    @property
+    def played_seconds(self) -> float:
+        return max(0.0, self.written_seconds - self.latency)
+
+
+async def test_an_interruption_counts_as_heard_only_what_the_output_has_let_be_heard():
+    speaker = LateSpeaker(latency=0.25)
+    spoken = await speaking(FakeHearing(CANDIDATE, CONFIRMED), speaker).say(LONG, barge_in=True)
+    assert spoken.interrupted and speaker.written_seconds > 0.25
+    heard = sum(sentence.heard_seconds for sentence in spoken.sentences)
+    assert heard == pytest.approx(speaker.written_seconds - 0.25)  # what was still on its way is not heard

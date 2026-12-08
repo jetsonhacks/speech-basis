@@ -18,7 +18,7 @@ from pathlib import Path
 from speech_basis.hearing.asr import ParakeetASR
 from speech_basis.hearing.hearing import Hearing
 from speech_basis.hearing.vad import SileroProfile, SileroVAD
-from speech_basis.speaking.speaker import Speaker
+from speech_basis.speaking.speaker import PipeWireSpeaker
 from speech_basis.speaking.speaking import Speaking
 from speech_basis.speaking.tts import PhononTTS
 from tools.played_in import microphone_playing, spoken_16k
@@ -45,7 +45,7 @@ async def hearing_delays(end_silence_ms: int, folder: Path) -> list[float]:
 
 
 async def speaking_delays(folder: Path) -> list[float]:
-    speaker = Speaker(command=["sh", "-c", f"cat > {folder / 'speaker.pcm'}"])
+    speaker = PipeWireSpeaker(command=["sh", "-c", f"cat > {folder / 'speaker.pcm'}"])
     async with Speaking(speaker, PhononTTS()) as speaking:
         delays = [(await speaking.say(line)).first_sound_seconds for line in LINES]
     return [delay for delay in delays if delay is not None]

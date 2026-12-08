@@ -8,7 +8,7 @@ import pytest
 from speech_basis.hearing.asr import ParakeetASR
 from speech_basis.hearing.hearing import Hearing
 from speech_basis.hearing.vad import SileroVAD
-from speech_basis.speaking.speaker import Speaker
+from speech_basis.speaking.speaker import PipeWireSpeaker
 from speech_basis.speaking.speaking import Speaking
 from speech_basis.speaking.tts import PhononTTS
 from tests.with_models.test_hearing_parakeet import silence, spoken
@@ -28,7 +28,7 @@ async def test_a_voice_over_the_reply_stops_it_and_is_heard_as_the_next_line(tmp
     recording = tmp_path / "microphone.pcm"
     recording.write_bytes(silence(1.5) + await spoken(words) + silence(1.5))
     microphone = microphone_playing(recording)
-    speaker = Speaker(command=["sh", "-c", f"cat > {tmp_path / 'speaker.pcm'}"])
+    speaker = PipeWireSpeaker(command=["sh", "-c", f"cat > {tmp_path / 'speaker.pcm'}"])
     async with Hearing(microphone, SileroVAD(), ParakeetASR(), watch_health=False) as hearing:
         async with Speaking(speaker, PhononTTS(), hearing=hearing) as speaking:
             said = await speaking.say(REPLY, barge_in=True)
