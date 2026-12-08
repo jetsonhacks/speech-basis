@@ -1,0 +1,75 @@
+"""Voices: what a speech model can speak in, as data an application can choose from.
+
+A speech model comes with a catalog of its voices, and each says what it is: an accent, a gender, an age, and
+a few words about how it sounds. The library reads that catalog into voices of one shape, whatever the
+model, so an application can list them, show them as it likes, or pick one by what a person asks for ("a
+British voice", "something like a pirate") without knowing how one model happens to name its voices.
+
+This lists Phonon's voices, grouped as an application might show them; a voice's name is what it is asked
+for by. Give names to hear each say a line, in turn.
+
+Run it:  uv run examples/voices.py
+Hear some:  uv run examples/voices.py Zoey "Captain Silas Blackwater"
+(set the models up first: setups/local.sh setup; to hear them, start the servers: setups/local.sh start)
+"""
+
+import asyncio
+import sys
+
+from speech_basis.servers import PHONON, ServerUnavailable, check
+from speech_basis.speaking.speaker import default_speaker
+from speech_basis.speaking.speaking import Speaking
+from speech_basis.speaking.tts import PhononTTS
+from speech_basis.speaking.voices import Voice, Voices, phonon_voices
+
+
+def kind(voice: Voice) -> str:
+    """How this example groups a voice: "American female", or "Character" for one with no accent."""
+    return f"{voice.accent} {voice.gender}".strip() if voice.accent else "Character"
+
+
+def show(voices: Voices) -> None:
+    print(f"{len(voices)} voices for {voices.model}:\n")
+    kinds: dict[str, list[Voice]] = {}
+    for voice in voices:
+        kinds.setdefault(kind(voice), []).append(voice)
+    for name, members in kinds.items():
+        print(f"{name}")
+        for voice in members:
+            about = ". ".join(part for part in (voice.age, voice.description) if part)
+            print(f"  {voice.name:26} {about[:80] + ('…' if len(about) > 80 else '')}")
+        print()
+
+
+async def hear(voices: Voices, names: list[str]) -> None:
+    unknown = [name for name in names if voices.get(name) is None]
+    if unknown:
+        sys.exit(f"No voice named {', '.join(unknown)}.")
+    try:
+        await check(PHONON)
+    except ServerUnavailable as error:
+        sys.exit(str(error))
+    tts = PhononTTS()
+    async with Speaking(default_speaker(), tts) as speaking:
+        for name in names:
+            voice = voices.get(name)
+            tts.voice = voice.id  # asked for by its name, as the catalog has it
+            print(f"{voice.name}, {kind(voice).lower()}")
+            await speaking.say(f"Hello, I'm {voice.name}.")
+
+
+def main(names: list[str]) -> None:
+    try:
+        voices = phonon_voices()
+    except FileNotFoundError as error:
+        sys.exit(str(error))
+    show(voices)
+    if names:
+        asyncio.run(hear(voices, names))
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except KeyboardInterrupt:
+        print()

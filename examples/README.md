@@ -1,6 +1,6 @@
 # The examples
 
-Thirteen short programs, each showing one idea of a spoken application, with a before and an after you can
+Fourteen short programs, each showing one idea of a spoken application, with a before and an after you can
 see or hear. Taken in order, they follow the pipeline from the microphone to the speaker:
 
 ```text
@@ -29,6 +29,7 @@ What each example needs:
 | Needs | Examples |
 |---|---|
 | Nothing more than `uv sync` | `fillers`, `normalize` and `wake_word`, on their built-in lines |
+| The speech models (from `setup`) | `voices`; to hear them, the speech servers running and a speaker |
 | The voice activity model (from `setup`) and a microphone | `listen` |
 | The speech servers running and a microphone | `transcribe`, `unfinished`, `as_you_speak`, and `fillers --listen`, `wake_word --listen` |
 | The speech servers running and a speaker | `speak`, `sentences`, `normalize --speak` |
@@ -73,34 +74,39 @@ changed. The last part adds a stage of the application's own, for the names of a
 sentences, normalized, made into speech by Phonon, and played as it is made. Each line shows how long it
 took from the sentence to its first sound.
 
-**8. `sentences`: speaking text while it is still being written.** The same text arrives twice, a few words
+**8. `voices`: what a speech model can speak in.** A speech model's catalog says what each of its voices
+is: an accent, a gender, an age, a few words on how it sounds. The library reads it into voices of one
+shape, whatever the model, and this lists Phonon's, grouped as an application might show them. Give names
+to hear each one (`uv run examples/voices.py Zoey Alfie`): a voice is asked for by its name.
+
+**9. `sentences`: speaking text while it is still being written.** The same text arrives twice, a few words
 at a time, at about the pace of a small language model. Once it is spoken sentence by sentence as it
 arrives, once only after all of it has arrived. Notice how much sooner the first sound comes the first
 time.
 
 ## Hearing and speaking together
 
-**9. `echo_problem`: the application hearing itself.** With a loudspeaker, the microphone hears the
+**10. `echo_problem`: the application hearing itself.** With a loudspeaker, the microphone hears the
 application's own voice, and nothing in the sound says it isn't a person. This plays a sentence while
 recording, first without echo cancellation, then with PipeWire's echo canceller, and shows what voice
 activity detection and speech recognition made of each. Stay quiet while it runs. It needs a loudspeaker,
 since a headset's microphone can't hear its earpiece.
 
-**10. `repeat`: the whole loop.** Say something, and it says it back. The application is the simplest there
+**11. `repeat`: the whole loop.** Say something, and it says it back. The application is the simplest there
 is, and everything else is the library. After each line it shows the two delays the library adds: hearing
 (from the end of your speech to the line) and speaking (from the sentence to its first sound).
 
-**11. `respond`: the same loop, a different application.** Ask it the time, the date, or how it is. Only the
+**12. `respond`: the same loop, a different application.** Ask it the time, the date, or how it is. Only the
 few lines that decide what to say differ from `repeat`. Its answers are written as people write them ("It's
 10:30 a.m.") and spoken as people say them, because speaking normalizes every sentence.
 
-**12. `barge_in`: talk over it.** It reads a long passage; interrupt whenever you like. While you might be
+**13. `barge_in`: talk over it.** It reads a long passage; interrupt whenever you like. While you might be
 speaking it lowers its voice, and once you clearly are it stops at once and hears what you said from your
 first word. It also shows how much of its passage you actually heard, which a conversation's history
 needs. With `--observe` it only watches: it reads on whatever you say, and shows when it would have lowered
 its voice and stopped, to judge a room before barge-in is turned on.
 
-**13. `wake_word`: answering only when called by name.** Built-in lines, with and without the name
+**14. `wake_word`: answering only when called by name.** Built-in lines, with and without the name
 "Juniper", show which are addressed and what the request is. With `--listen`, it answers only lines that
 begin with the name. `--name` chooses another. Speech recognition doesn't always write a name as you would,
 so try a new one first with `tools/wake_names.py` (see docs/setup.md).

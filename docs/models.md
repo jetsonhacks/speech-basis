@@ -158,7 +158,7 @@ and there is no setting for it yet.
 | Quantization | q8 | q4k, f32 | `PHONON_QUANT` |
 | Threads | 8 | any number | `PHONON_THREADS` |
 | Voices | the English half of gradium/phonon-voices | the French, German, Spanish and Portuguese voices | a script edit: `setups/phonon.sh` downloads English voices only |
-| Voice | "Zoey — American female" | any voice the server lists (`GET /v1/voices`) | `PhononTTS(voice=...)` |
+| Voice | "Zoey" | any voice the library reads from the catalog (`speaking/voices.py`, `uv run examples/voices.py`) | `PhononTTS(voice=...)`, by its catalog name |
 | Its own text normalization | English (`--lang en`) | `none` | `phonon_server.py --lang`, a script edit to `phonon.sh` |
 
 - **Licensing decides the model before quality does.** phonon-31m-en is Apache 2.0, which allows

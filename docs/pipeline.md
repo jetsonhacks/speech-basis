@@ -148,6 +148,17 @@ for numbers, dates, times, money and units, then tidying for what Phonon says ba
 names and terms of its own subject as a stage of its own (`phonon(words=[...])`). Only what is sent to the
 speech model changes; the text as written is kept, and shown.
 
+## Voices
+
+`speaking/voices.py` · example `voices`
+
+A speech model speaks in one of its voices, and its catalog says what each is: Phonon's gives each an accent,
+a gender, an age and a few words on how it sounds. The library reads the catalog into `Voice`s of one shape,
+whatever the model, each field empty where the catalog says nothing (a storybook character has no accent or
+gender: its description says what it is), and with them the model's name, for anything that keeps what the
+model made. An application lists them, shows them as it likes, and chooses one by what a person asks for,
+without knowing how one model names its voices; a voice is asked for by its name ("Zoey").
+
 ## Speech synthesis and the speaker
 
 `speaking/tts.py`, `speaker.py`, `speaking.py` · examples `speak`, `repeat`

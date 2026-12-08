@@ -19,6 +19,7 @@ import asyncio
 import re
 import sys
 from collections import Counter
+from collections.abc import Iterable
 
 from speech_basis.hearing.asr import ASRError, ParakeetASR
 from speech_basis.hearing.hearing import Hearing
@@ -27,6 +28,7 @@ from speech_basis.hearing.vad import SileroVAD, VadUnavailable
 from speech_basis.hearing.wake import WakeWord
 from speech_basis.servers import PARAKEET, PHONON, ServerUnavailable, check
 from speech_basis.speaking.tts import PhononTTS
+from speech_basis.speaking.voices import Voice, phonon_voices
 from tools.played_in import spoken_16k
 
 PHRASES = ["{}.", "Hey {}, what time is it?", "{}, turn on the lights.", "Okay {}, what's the weather like?"]
@@ -48,11 +50,11 @@ def written_as(phrase: str, name: str, text: str) -> str | None:
     return " ".join(left) or None
 
 
-def spread(voices: list[str], count: int) -> list[str]:
-    """``count`` voices taken in turn from each kind ("American female", "British male", ...)."""
-    kinds: dict[str, list[str]] = {}
+def spread(voices: Iterable[Voice], count: int) -> list[str]:
+    """``count`` voices' ids, taken in turn from each kind (American female, British male, a character...)."""
+    kinds: dict[tuple[str, str], list[str]] = {}
     for voice in voices:
-        kinds.setdefault(voice.partition("—")[2].strip(), []).append(voice)
+        kinds.setdefault((voice.accent, voice.gender), []).append(voice.id)
     turns = [
         kind[i]
         for i in range(max(map(len, kinds.values()), default=0))
@@ -64,7 +66,7 @@ def spread(voices: list[str], count: int) -> list[str]:
 
 async def sample(names: list[str], voice_count: int) -> None:
     async with PhononTTS() as tts, ParakeetASR() as asr:
-        voices = spread(await tts.voices(), voice_count)
+        voices = spread(phonon_voices(), voice_count)
         for name in names:
             forms, missed, caught = Counter(), [], 0
             wake = WakeWord(name)

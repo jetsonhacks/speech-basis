@@ -7,9 +7,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def run(example: str, *lines: str) -> str:
+def run(example: str, *lines: str, env: dict | None = None) -> str:
     result = subprocess.run(
-        [sys.executable, str(ROOT / "examples" / example), *lines], capture_output=True, text=True, timeout=60
+        [sys.executable, str(ROOT / "examples" / example), *lines],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env=env,
     )
     assert result.returncode == 0, result.stderr
     return result.stdout
@@ -82,3 +86,24 @@ def test_captions_show_each_sentence_under_its_label_and_color_only_a_terminal(c
     monkeypatch.setattr(terminal, "COLOR", True)
     terminal.you("  heard  Hello.")
     assert capsys.readouterr().out == "\033[1;36m  heard  Hello.\033[0m\n"
+
+
+def test_voices_lists_each_voice_by_its_kind_with_what_the_catalog_says(tmp_path):
+    import json
+    import os
+
+    catalog = tmp_path / "phonon" / "catalog"
+    (catalog / "voices").mkdir(parents=True)
+    rows = [
+        {"name": "Zoey", "locale": "en-us", "gender": "female", "age": "Adult", "description": "Playful."},
+        {"name": "Alfie", "locale": "en-gb", "gender": "male", "age": "Young", "description": "Punchy."},
+        {"name": "Old Mortlake", "locale": "characters", "gender": None, "description": "A sea dog."},
+    ]
+    for row in rows:
+        row.update(language="en", filename=f"voices/{row['name']}.safetensors")
+        (catalog / row["filename"]).write_bytes(b"")
+    (catalog / "voices.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+    shown = run("voices.py", env={**os.environ, "SPEECH_BASIS_MODELS_DIR": str(tmp_path)})
+    assert shown.startswith("3 voices for phonon-31m-en:")
+    assert "American female\n  Zoey" in shown and "Adult. Playful." in shown
+    assert "British male\n  Alfie" in shown and "Character\n  Old Mortlake" in shown

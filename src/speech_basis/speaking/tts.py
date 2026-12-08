@@ -24,7 +24,7 @@ import numpy as np
 from ..audio import SPEAKING_RATE as SAMPLE_RATE
 from ..servers import PHONON, Server
 
-DEFAULT_VOICE = "Zoey — American female"  # Phonon's first voice, the one its server primes
+DEFAULT_VOICE = "Zoey"  # Phonon's first voice, the one its server primes: its catalog name (`voices`)
 GAIN_DB = -3.0  # Phonon speaks near -21 dBFS RMS, peaks at or under -1.6: one level for every piece
 SOUND_DB = -45.0  # a 10 ms window louder than this is sound: speech reaches it at once, the click does not
 WINDOW = SAMPLE_RATE // 100  # 10 ms
@@ -66,10 +66,6 @@ class PhononTTS:
                 "Use PhononTTS as an async context manager: async with PhononTTS() as tts: ..."
             )
         return self._client
-
-    async def voices(self) -> list[str]:
-        """The voices the server has, in its catalog's order."""
-        return list((await self._json("GET", "/v1/voices")).get("voices") or [])
 
     async def stream(self, text: str, request_id: str | None = None) -> AsyncIterator[bytes]:
         """Speak ``text`` (one sentence): its 16-bit mono PCM at 24 kHz, in pieces, as each is made.
@@ -129,18 +125,6 @@ class PhononTTS:
         if not isinstance(event, dict):
             raise TTSError(f"{self.server.name} sent something this library cannot read.")
         return event
-
-    async def _json(self, method: str, path: str) -> dict:
-        try:
-            reply = await self.client.request(method, path)
-        except httpx.HTTPError as error:
-            raise self._unreachable() from error
-        if reply.status_code != 200:
-            raise TTSError(_detail(reply.content) or self._refused(reply.status_code))
-        try:
-            return reply.json()
-        except ValueError as error:
-            raise TTSError(f"{self.server.name} answered in a form this library cannot read.") from error
 
     def _unreachable(self) -> TTSError:
         return TTSError(

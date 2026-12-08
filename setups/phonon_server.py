@@ -13,8 +13,10 @@ in. Without this, an abandoned stream would hold the server, and every later req
 The voices are gradium/phonon-voices' English ones, each named "Name — American female",
 "Name — British male" or "Name — character", in the catalog's own order. ``GET /v1/voices``
 lists them, with each voice's age and the catalog's own words for it ("Adult. Playful,
-upbeat…") in ``descriptions``. The runtime keeps the primed prompt of its last 16 voices; the
-first is primed at start, so the first request is as fast as the rest.
+upbeat…") in ``descriptions``. A voice is asked for by that name or by its catalog name ("Zoey"),
+which is how the library names it (speech_basis.speaking.voices, read from the same catalog). The
+runtime keeps the primed prompt of its last 16 voices; the first is primed at start, so the first
+request is as fast as the rest.
 
 Run by setups/phonon.sh:
     python phonon_server.py --model <model directory> --catalog <catalog directory> --port 8747
@@ -167,7 +169,8 @@ def create_app(tts, catalog: str, model_name: str, threads: int, lang: str) -> F
     rows = catalog_rows(Path(catalog))
     voices = {label: row["name"] for label, row in rows.items()}
     descriptions = {label: text for label, row in rows.items() if (text := described(row))}
-    maker = Maker(tts, voices)
+    speakable = {**voices, **{name: name for name in voices.values()}}  # a label, or the catalog's name
+    maker = Maker(tts, speakable)
     app = FastAPI(title="Phonon")
 
     def check(text: str, voice: str) -> str:
@@ -176,7 +179,7 @@ def create_app(tts, catalog: str, model_name: str, threads: int, lang: str) -> F
             raise HTTPException(status_code=422, detail="no text to speak")
         if len(text) > MAX_CHARS:
             raise HTTPException(status_code=422, detail=f"text is longer than {MAX_CHARS} characters")
-        if voice not in voices:
+        if voice not in speakable:
             raise HTTPException(status_code=422, detail=f"unknown voice “{voice}”")
         return text
 

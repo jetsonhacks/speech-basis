@@ -49,6 +49,20 @@ async def first_voice(http: httpx.AsyncClient) -> str:
     return voices[0]
 
 
+async def test_the_voices_the_library_reads_are_the_ones_phonon_speaks_in():
+    from speech_basis.speaking.voices import phonon_voices
+
+    async with httpx.AsyncClient(timeout=60) as http:
+        await check(PHONON, http)
+        listed = (await http.get(f"{PHONON.url}/v1/voices")).json()["voices"]
+        voices = phonon_voices()
+        assert [voice.id for voice in voices] == [label.partition(" — ")[0] for label in listed]
+        request = {"text": "Hello.", "voice": voices.voices[0].id, "id": "model-test-by-name"}
+        async with http.stream("POST", f"{PHONON.url}/v1/stream/speak", json=request) as reply:
+            assert reply.status_code == 200  # asked for by its catalog name
+            assert '"done"' in (await reply.aread()).decode()
+
+
 async def test_phonon_streams_speech_as_it_is_made():
     async with httpx.AsyncClient(timeout=60) as http:
         await check(PHONON, http)

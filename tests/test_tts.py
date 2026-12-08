@@ -40,7 +40,7 @@ async def test_each_audio_event_becomes_a_piece_of_pcm_at_phonon_s_level():
     played = np.frombuffer(b"".join(await collect(tts_with(handler))), "<i2")  # 40 ms: given at the end
     assert played[FADE:480].tolist() == [7079, -7079] * ((480 - FADE) // 2)  # -3 dB, once faded in
     assert played[480:].tolist() == [14158] * 480
-    assert sent == [{"text": "Hello.", "voice": "Zoey — American female", "id": "request-1"}]
+    assert sent == [{"text": "Hello.", "voice": "Zoey", "id": "request-1"}]  # its catalog name
 
 
 async def test_a_failure_part_way_is_an_error_with_the_server_s_words():
@@ -90,13 +90,6 @@ async def test_a_refusal_and_an_absent_server_say_what_happened():
 
     with pytest.raises(TTSError, match="Phonon is not reachable .* setups/local.sh start"):
         await collect(tts_with(down))
-
-
-async def test_voices_are_listed_in_the_server_s_order():
-    tts = tts_with(
-        lambda request: httpx.Response(200, json={"voices": ["Zoey — American female", "Juniper"]})
-    )
-    assert await tts.voices() == ["Zoey — American female", "Juniper"]
 
 
 @pytest.mark.parametrize("pcm", ["not base64!", base64.b64encode(b"odd").decode(), 7])

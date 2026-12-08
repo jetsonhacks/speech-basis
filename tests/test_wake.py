@@ -105,5 +105,9 @@ def test_the_naming_tool_finds_how_the_name_was_written():
     assert written_as("Hey {}, what time is it?", "Xyla", "Hey Sila, what time is it?") == "sila"
     assert written_as("{}.", "Kaito", "Cato.") == "cato"
     assert written_as("Hey {}, what time is it?", "Xyla", "A different line.") is None
-    voices = ["A — American female", "B — American female", "C — British male", "D — British male"]
-    assert spread(voices, 3) == ["A — American female", "C — British male", "B — American female"]
+    from speech_basis.speaking.voices import Voice
+
+    us, gb = ("American", "female"), ("British", "male")
+    kinds = [("A", *us), ("B", *us), ("C", *gb), ("D", *gb), ("Pirate", "", "")]
+    voices = [Voice(name, name, accent, gender) for name, accent, gender in kinds]
+    assert spread(voices, 4) == ["A", "C", "Pirate", "B"]
