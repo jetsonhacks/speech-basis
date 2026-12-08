@@ -184,6 +184,10 @@ Phonon's first two pieces. Changes of level, when barge-in lowers the voice, are
 click.
 
 `Speaking.say` puts these together and returns a `Spoken`: each sentence as given and as spoken, and when.
+It returns once the last sound has been heard, so the next `say` begins after a pause: the last one's tail,
+then the next one's first synthesis. Lines meant to run on (a recipe's steps, each its own `say`) are said
+inside `Speaking.stretch`, where a `say` returns once its audio is written and the next follows on the
+speaker without a gap; leaving the stretch waits until all of it is heard (example `stretch`).
 
 ## Barge-in: talking over it
 

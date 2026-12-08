@@ -20,6 +20,11 @@ person heard. What they said is hearing's next line, from just before their firs
 it is let go. Either way `Spoken.overlaps` lists each stage seen, with its times, to judge barge-in by. With
 ``on_overlap``, the words said over it decide whether it stops (see `overlapping`).
 
+Each `say` returns once what it said has been heard, so a second `say` starts after the first's last sound
+and the second's first synthesis: a gap. Lines meant to run on, one after another, are said inside
+``async with speaking.stretch():``, where a `say` returns once its audio is written, and the next follows it
+on the speaker with no gap. Leaving the stretch waits until all of it has been heard, however it is left.
+
 The application can stop it the same way, with `interrupt`: for a barge-in of its own, or a Stop button.
 `say` then returns as it does when someone talks over it, interrupted, with how much of each sentence was
 heard. Cancelling the task that awaits `say` stops it too, but raises, and what was heard is lost.
@@ -28,6 +33,7 @@ heard. Cancelling the task that awaits `say` stops it too, but raises, and what 
 import asyncio
 import time
 from collections.abc import AsyncIterable, AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -66,7 +72,7 @@ class Spoken:
     started_at: float = 0.0  # say was called
     first_sentence_at: float | None = None  # the first whole sentence was ready
     first_sound_at: float | None = None  # its first audio went to the speaker
-    finished_at: float | None = None  # the last audio had played
+    finished_at: float | None = None  # the last audio had played (in a stretch: was written)
     underruns: int = 0  # gaps where the speaker ran out of audio
     interrupted: bool = False  # it stopped before the end: someone talked over it, or `interrupt` was called
     overlaps: list[Overlap] = field(default_factory=list)  # each stage of talking over it, with barge-in
@@ -125,6 +131,7 @@ class Speaking:
             normalize = phonon()
         self.normalize = normalize
         self._interrupting: asyncio.Event | None = None  # the `say` under way's, for `interrupt`
+        self._stretches = 0  # stretches entered, not yet left: while any is, `say` does not wait to be heard
 
     def interrupt(self) -> bool:
         """Stop what `say` is saying now, as someone talking over it would: the speaker is silenced, and `say`
@@ -134,6 +141,20 @@ class Speaking:
             return False
         self._interrupting.set()
         return True
+
+    @asynccontextmanager
+    async def stretch(self) -> AsyncIterator["Speaking"]:
+        """Say several lines as one stretch of sound: inside it, each `say` returns once its audio has been
+        written, not heard, so the next follows with no gap. Leaving it waits until everything written has
+        been heard, also when the body raises or is cancelled. An interruption ends only the `say` under way;
+        whether to say the rest is the application's to decide. Stretches may nest: the outermost waits."""
+        self._stretches += 1
+        try:
+            yield self
+        finally:
+            self._stretches -= 1
+            if not self._stretches:
+                await self.speaker.finish()
 
     async def __aenter__(self) -> "Speaking":
         await self.tts.__aenter__()
@@ -288,7 +309,8 @@ class Speaking:
         await audio.put(None)
 
     async def _play(self, audio: asyncio.Queue, spoken: Spoken, on_sentence) -> None:
-        """Each piece of audio to the speaker as it comes; then wait until the last of it has played."""
+        """Each piece of audio to the speaker as it comes; then wait until the last of it has played, unless
+        in a stretch, whose end waits instead."""
         playing = None
         while (item := await audio.get()) is not None:
             sentence, pcm = item
@@ -302,7 +324,8 @@ class Speaking:
             # meanwhile finds the sentence begun, and what of it was heard is what the speaker says played.
             sentence.seconds += len(pcm) / BYTES_PER_SECOND
             await self.speaker.write(pcm)
-        await self.speaker.finish()
+        if not self._stretches:
+            await self.speaker.finish()
         spoken.finished_at = self._clock()
 
 

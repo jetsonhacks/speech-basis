@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from speech_basis.speaking.speaker import BYTES_PER_SECOND
+from speech_basis.speaking.speaker import BYTES_PER_SECOND, PipeWireSpeaker
 from speech_basis.speaking.speaking import Speaking
 from speech_basis.speaking.tts import TTSError
 
@@ -36,10 +36,11 @@ class FakeTTS:
 
 
 class FakeSpeaker:
-    """Takes ``pace`` seconds of real time for each piece written."""
+    """Takes ``pace`` seconds of real time for each piece written, and ``tail`` for `finish`."""
 
-    def __init__(self, pace: float = 0.0) -> None:
+    def __init__(self, pace: float = 0.0, tail: float = 0.0) -> None:
         self.pace, self.written, self.stopped, self.underruns = pace, [], 0, 0
+        self.tail, self.finished = tail, 0  # finishes waited out
         self.first_write: float | None = None
         self.gain, self.gains = 1.0, []  # the level of each piece written
 
@@ -61,7 +62,8 @@ class FakeSpeaker:
         self.written.append(len(pcm))
 
     async def finish(self):
-        pass
+        await asyncio.sleep(self.tail)
+        self.finished += 1
 
     async def stop(self):
         self.stopped += 1
@@ -271,3 +273,56 @@ async def test_speaking_takes_a_tts_of_the_application_s_own_in_front_of_the_spe
     spoken = await speaking(kept).say("Once upon a time. The end.", as_written=True)
     assert kept.answered == ["Once upon a time."] and phonon.sent == ["The end."]
     assert [round(sentence.seconds, 2) for sentence in spoken.sentences] == [0.5, 0.2]
+
+
+async def test_lines_said_in_a_stretch_follow_each_other_with_no_gap(tmp_path):
+    speaker = PipeWireSpeaker(command=["sh", "-c", f"cat > {tmp_path / 'out'}"])
+    async with Speaking(speaker, FakeTTS(), normalize=None) as talk:
+        apart = [await talk.say("One."), await talk.say("Two.")]
+        started = time.monotonic()
+        async with talk.stretch():
+            together = [await talk.say("One.")]
+            assert speaker.played_seconds < 0.2  # returned once written, before it was heard
+            together.append(await talk.say("Two."))
+        heard_out = time.monotonic() - started
+    assert apart[1].sentences[0].starts_at == 0.0  # each line a stretch of its own, after the other's end
+    assert together[1].sentences[0].starts_at == 0.2  # straight after the first, in one stretch of audio
+    assert speaker.underruns == 0 and heard_out >= 0.39  # leaving it waited until both were heard
+
+
+async def test_an_interruption_in_a_stretch_ends_only_the_say_under_way():
+    speaker = FakeSpeaker(pace=0.05)
+    talk = speaking(speaker=speaker)
+    async with talk.stretch():
+        first = await talk.say("One.")
+        saying = asyncio.create_task(talk.say("Two. Three. Four."))
+        await asyncio.sleep(0.12)
+        talk.interrupt()
+        second = await saying
+        third = await talk.say("Five.")  # the application chose to go on
+    assert [first.interrupted, second.interrupted, third.interrupted] == [False, True, False]
+    assert speaker.stopped == 1 and speaker.finished == 1  # one stop, and one wait: the stretch's end
+
+
+async def test_leaving_a_stretch_waits_until_all_is_heard_even_when_cancelled_or_failing():
+    speaker = FakeSpeaker(tail=0.1)
+    talk = speaking(speaker=speaker)
+
+    async def lines():
+        async with talk.stretch():
+            await talk.say("One.")
+            await asyncio.sleep(10)
+
+    task = asyncio.create_task(lines())
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert speaker.finished == 1
+    with pytest.raises(RuntimeError):
+        async with talk.stretch():
+            await talk.say("Two.")
+            raise RuntimeError("a step failed")
+    assert speaker.finished == 2
+    await talk.say("Three.")  # outside a stretch, say waits to be heard again
+    assert speaker.finished == 3

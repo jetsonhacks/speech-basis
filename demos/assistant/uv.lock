@@ -353,7 +353,7 @@ wheels = [
 
 [[package]]
 name = "speech-basis"
-version = "0.2.0.dev11"
+version = "0.2.0.dev12"
 source = { editable = "../../" }
 dependencies = [
     { name = "httpx" },
