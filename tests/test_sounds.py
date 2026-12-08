@@ -88,12 +88,13 @@ async def test_an_interruption_silences_a_sound_in_the_gap_too(tmp_path):
     async with Speaking(speaker, WordsTTS(), normalize=None) as talk:
         saying = asyncio.create_task(talk.say(arriving("One. ", "Two.", gap=2.0)))
         await asyncio.sleep(0.3)
-        pulsing = asyncio.create_task(talk.sound_in_gap(tone(PULSE, 2.0)))
+        began = time.monotonic()
+        assert await talk.sound_in_gap(tone(PULSE, 2.0))
+        returned = time.monotonic() - began
         await asyncio.sleep(0.2)
         talk.interrupt()
         spoken = await saying
-        assert await pulsing  # it began, and was silenced with the words
-    assert spoken.interrupted
+    assert spoken.interrupted and returned < 0.05  # it returned as the sound began, at once
     assert runs(tmp_path / "out")[1][1] < 1.0  # the rest of the pulse was never written
 
 

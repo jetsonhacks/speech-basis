@@ -191,7 +191,8 @@ speaker without a gap; leaving the stretch waits until all of it is heard (examp
 the same stream (example `sounds`): `Speaking.sound` plays one before what follows (a chime, or silence for a
 pause), returning as it begins so the next words are made while it plays; `Speaking.sound_in_gap` plays one
 only while `say` waits for the application's text and all that was said has been heard (a pulse while a
-reply is worked out), and is refused otherwise. Either way, what comes next follows the sound, not over it.
+reply is worked out), and is refused otherwise. Either returns as the sound begins, and what comes next
+follows the sound, not over it.
 
 ## Barge-in: talking over it
 

@@ -30,7 +30,7 @@ what follows (a chime before an announcement, or silence for a pause between lin
 sound has begun, so the next line is made while it plays, and that line is written after it, not over it.
 `sound_in_gap` plays one only into a gap: while `say` waits for the application's text (a reply still being
 worked out) and everything written has been heard. It is refused while words are made, written or still to
-be heard, and words that come while it plays follow it.
+be heard. Both return as the sound begins, and what comes while it plays follows it.
 
 The application can stop it the same way, with `interrupt`: for a barge-in of its own, or a Stop button.
 `say` then returns as it does when someone talks over it, interrupted, with how much of each sentence was
@@ -183,14 +183,16 @@ class Speaking:
     async def sound_in_gap(self, pcm: bytes) -> bool:
         """Play ``pcm`` now, if `say` is waiting for its text and everything written has been heard: a sound
         that fills the wait (a pulse while a reply is worked out). False, playing nothing, otherwise: while
-        words are made, written or still to be heard, or when nothing is being said. Words that come while
-        it plays follow it. It returns once written, or once an interruption silenced it."""
+        words are made, written or still to be heard, or when nothing is being said. It returns at once,
+        the sound written as it plays: words that come meanwhile follow it, and an interruption silences it
+        with them."""
+        if self._sounding is not None and self._sounding.done():
+            await self._sounded()  # the last sound, written: its failure, if it failed, is raised here
         saying, speaker = self._saying, self.speaker
         writing = self._sounding is not None or self._writing.locked()
         if saying is None or not saying.in_gap or writing or speaker.played_seconds < speaker.written_seconds:
             return False
         self._sounding = asyncio.create_task(self._write_sound(pcm))
-        await self._sounded()
         return True
 
     async def _write_sound(self, pcm: bytes) -> None:
@@ -397,7 +399,8 @@ class Speaking:
             # Counted as it goes to the speaker, which may take a while to write a long piece: a stop
             # meanwhile finds the sentence begun, and what of it was heard is what the speaker says played.
             sentence.seconds += len(pcm) / BYTES_PER_SECOND
-            async with self._writing:  # after a sound in the gap, if one is being written
+            await self._sounded()  # a sound in the gap, if one is being written, first
+            async with self._writing:
                 await self.speaker.write(pcm)
         if not self._stretches:
             await self.speaker.finish()
