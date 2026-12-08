@@ -19,7 +19,7 @@ import sys
 from speech_basis.servers import PHONON, ServerUnavailable, check
 from speech_basis.speaking.speaker import default_speaker
 from speech_basis.speaking.speaking import Speaking
-from speech_basis.speaking.tts import PhononTTS
+from speech_basis.speaking.tts import PhononTTS, TTSError
 from speech_basis.speaking.voices import Voice, Voices, phonon_voices
 
 
@@ -54,8 +54,11 @@ async def hear(voices: Voices, names: list[str]) -> None:
         for name in names:
             voice = voices.get(name)
             tts.voice = voice.id  # asked for by its name, as the catalog has it
-            print(f"{voice.name}, {kind(voice).lower()}")
-            await speaking.say(f"Hello, I'm {voice.name}.")
+            print(f"{voice.name}: {kind(voice)}")
+            try:
+                await speaking.say(f"Hello, I'm {voice.name}.")
+            except TTSError as error:  # a server set up before voices were asked for by name, say
+                sys.exit(f"{error}. Is {PHONON.name} at {PHONON.url} the one setups/local.sh starts?")
 
 
 def main(names: list[str]) -> None:
