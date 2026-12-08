@@ -42,17 +42,17 @@ def show(voices: Voices) -> None:
 
 
 async def hear(voices: Voices, names: list[str]) -> None:
-    unknown = [name for name in names if voices.get(name) is None]
-    if unknown:
-        sys.exit(f"No voice named {', '.join(unknown)}.")
+    found = {name: voices.get(name) for name in names}
+    chosen = [voice for voice in found.values() if voice is not None]
+    if len(chosen) < len(found):  # a name not in the catalog: say which, and hear none
+        sys.exit(f"No voice named {', '.join(name for name, voice in found.items() if voice is None)}.")
     try:
         await check(PHONON)
     except ServerUnavailable as error:
         sys.exit(str(error))
     tts = PhononTTS()
     async with Speaking(default_speaker(), tts) as speaking:
-        for name in names:
-            voice = voices.get(name)
+        for voice in chosen:
             tts.voice = voice.id  # asked for by its name, as the catalog has it
             print(f"{voice.name}: {kind(voice)}")
             try:
