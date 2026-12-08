@@ -94,3 +94,14 @@ async def test_an_output_s_own_latency_is_heard_after_the_clock(tmp_path):
         started = time.monotonic()
         await speaker.finish()
         assert time.monotonic() - started >= 0.2  # what was written, and the latency after it
+
+
+async def test_the_speaker_waits_by_its_own_clock_not_by_time(tmp_path):
+    origin = time.monotonic()
+    fast = lambda: origin + (time.monotonic() - origin) * 20  # noqa: E731 - a clock twenty times faster
+    speaker = PipeWireSpeaker(command=["sh", "-c", f"cat > {tmp_path / 'out'}"], clock=fast)
+    async with speaker:
+        await speaker.write(silence(2.0))
+        await speaker.finish()
+    assert time.monotonic() - origin < 0.5  # 2 s by its clock, a tenth of that in time
+    assert (tmp_path / "out").stat().st_size == len(silence(2.0))

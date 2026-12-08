@@ -10,6 +10,10 @@ to whatever the device plays. Writing everything at once would be simplest, but 
 whatever had been written would play out. So the speaker writes only `LEAD_SECONDS` ahead of the clock, a
 piece at a time, and `stop` silences it after at most that lead and PipeWire's own short buffer.
 
+Every wait is by the speaker's clock: it sleeps in short steps (`CLOCK_STEP_SECONDS`), reading the clock
+each time, so a clock that is not the monotonic one (a test's, run faster than time) is waited for by its own
+reading.
+
 When the audio runs out before the next piece arrives (synthesis fell behind), the speaker has a gap: it is
 counted in `underruns`, and the clock starts again when audio resumes, so the lead stays the same.
 
@@ -38,6 +42,7 @@ BYTES_PER_SECOND = SAMPLE_RATE * 2  # 16-bit mono
 LEAD_SECONDS = 0.25  # written ahead of the clock: what stop can still let through
 LATENCY = "30ms"  # PipeWire's buffer for the stream: short, so stop is quick
 RAMP = SAMPLE_RATE // 100  # 10 ms from one gain to the next
+CLOCK_STEP_SECONDS = 0.02  # how often a wait reads the clock again
 
 
 def pw_play(target: str | None = None) -> list[str]:
@@ -152,9 +157,7 @@ class PipeWireSpeaker:
             self.underruns += 1
             self.underrun_seconds += now - self._began - self._written
             self._began = now - self._written
-        ahead = self._began + self._written - now
-        if ahead > LEAD_SECONDS:
-            await asyncio.sleep(ahead - LEAD_SECONDS)
+        await self._until(self._began + self._written - LEAD_SECONDS)
         process = self._process
         assert process is not None and process.stdin is not None  # opened above, with stdin a pipe
         if self.gain != 1.0 or self._level != 1.0:
@@ -192,10 +195,13 @@ class PipeWireSpeaker:
     async def finish(self) -> None:
         """Wait until everything written has been heard (by the clock, and `output_latency` after it)."""
         if self._began is not None:
-            left = self._began + self._written + self.output_latency - self._clock()
-            if left > 0:
-                await asyncio.sleep(left)
+            await self._until(self._began + self._written + self.output_latency)
         self._began, self._written = None, 0.0
+
+    async def _until(self, when: float) -> None:
+        """Wait until the clock reads ``when``: in short steps, reading it again after each."""
+        while (left := when - self._clock()) > 0:
+            await asyncio.sleep(min(left, CLOCK_STEP_SECONDS))
 
     async def stop(self) -> None:
         """Silence the speaker now: the player, and what it still held, are dropped; the next write reopens
