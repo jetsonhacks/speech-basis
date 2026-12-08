@@ -187,7 +187,11 @@ click.
 It returns once the last sound has been heard, so the next `say` begins after a pause: the last one's tail,
 then the next one's first synthesis. Lines meant to run on (a recipe's steps, each its own `say`) are said
 inside `Speaking.stretch`, where a `say` returns once its audio is written and the next follows on the
-speaker without a gap; leaving the stretch waits until all of it is heard (example `stretch`).
+speaker without a gap; leaving the stretch waits until all of it is heard (example `stretch`). An application's own sounds go into
+the same stream (example `sounds`): `Speaking.sound` plays one before what follows (a chime, or silence for a
+pause), returning as it begins so the next words are made while it plays; `Speaking.sound_in_gap` plays one
+only while `say` waits for the application's text and all that was said has been heard (a pulse while a
+reply is worked out), and is refused otherwise. Either way, what comes next follows the sound, not over it.
 
 ## Barge-in: talking over it
 

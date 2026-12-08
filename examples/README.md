@@ -1,6 +1,6 @@
 # The examples
 
-Fifteen short programs, each showing one idea of a spoken application, with a before and an after you can
+Sixteen short programs, each showing one idea of a spoken application, with a before and an after you can
 see or hear. Taken in order, they follow the pipeline from the microphone to the speaker:
 
 ```text
@@ -32,7 +32,7 @@ What each example needs:
 | The speech models (from `setup`) | `voices`; to hear them, the speech servers running and a speaker |
 | The voice activity model (from `setup`) and a microphone | `listen` |
 | The speech servers running and a microphone | `transcribe`, `unfinished`, `as_you_speak`, and `fillers --listen`, `wake_word --listen` |
-| The speech servers running and a speaker | `speak`, `sentences`, `stretch`, `normalize --speak` |
+| The speech servers running and a speaker | `speak`, `sentences`, `stretch`, `sounds`, `normalize --speak` |
 | The speech servers, a microphone and a speaker | `echo_problem` (a loudspeaker), `repeat`, `respond`, `barge_in` |
 
 If a server isn't running, the example says so, with the one command that starts it.
@@ -89,29 +89,34 @@ twice. Once each on its own: every line waits until the one before has been hear
 between them while the next is made. Once as one stretch: each line follows the one before on the speaker,
 and the whole is heard sooner.
 
+**11. `sounds`: a chime before the words, and pulses while it thinks.** A question asked twice, with an
+answer that takes five seconds to work out. Once plainly: silence while it waits. Once with a chime before
+the words, which are made while it plays and follow it, and a soft pulse whenever it is waiting for the rest
+of its text and everything said so far has been heard. Notice that no pulse lands on a word.
+
 ## Hearing and speaking together
 
-**11. `echo_problem`: the application hearing itself.** With a loudspeaker, the microphone hears the
+**12. `echo_problem`: the application hearing itself.** With a loudspeaker, the microphone hears the
 application's own voice, and nothing in the sound says it isn't a person. This plays a sentence while
 recording, first without echo cancellation, then with PipeWire's echo canceller, and shows what voice
 activity detection and speech recognition made of each. Stay quiet while it runs. It needs a loudspeaker,
 since a headset's microphone can't hear its earpiece.
 
-**12. `repeat`: the whole loop.** Say something, and it says it back. The application is the simplest there
+**13. `repeat`: the whole loop.** Say something, and it says it back. The application is the simplest there
 is, and everything else is the library. After each line it shows the two delays the library adds: hearing
 (from the end of your speech to the line) and speaking (from the sentence to its first sound).
 
-**13. `respond`: the same loop, a different application.** Ask it the time, the date, or how it is. Only the
+**14. `respond`: the same loop, a different application.** Ask it the time, the date, or how it is. Only the
 few lines that decide what to say differ from `repeat`. Its answers are written as people write them ("It's
 10:30 a.m.") and spoken as people say them, because speaking normalizes every sentence.
 
-**14. `barge_in`: talk over it.** It reads a long passage; interrupt whenever you like. While you might be
+**15. `barge_in`: talk over it.** It reads a long passage; interrupt whenever you like. While you might be
 speaking it lowers its voice, and once you clearly are it stops at once and hears what you said from your
 first word. It also shows how much of its passage you actually heard, which a conversation's history
 needs. With `--observe` it only watches: it reads on whatever you say, and shows when it would have lowered
 its voice and stopped, to judge a room before barge-in is turned on.
 
-**15. `wake_word`: answering only when called by name.** Built-in lines, with and without the name
+**16. `wake_word`: answering only when called by name.** Built-in lines, with and without the name
 "Juniper", show which are addressed and what the request is. With `--listen`, it answers only lines that
 begin with the name. `--name` chooses another. Speech recognition doesn't always write a name as you would,
 so try a new one first with `tools/wake_names.py` (see docs/setup.md).

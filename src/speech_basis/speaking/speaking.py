@@ -25,6 +25,13 @@ and the second's first synthesis: a gap. Lines meant to run on, one after anothe
 ``async with speaking.stretch():``, where a `say` returns once its audio is written, and the next follows it
 on the speaker with no gap. Leaving the stretch waits until all of it has been heard, however it is left.
 
+An application's own sounds go into the same stream. `sound` plays one after what has been said and before
+what follows (a chime before an announcement, or silence for a pause between lines): it returns once the
+sound has begun, so the next line is made while it plays, and that line is written after it, not over it.
+`sound_in_gap` plays one only into a gap: while `say` waits for the application's text (a reply still being
+worked out) and everything written has been heard. It is refused while words are made, written or still to
+be heard, and words that come while it plays follow it.
+
 The application can stop it the same way, with `interrupt`: for a barge-in of its own, or a Stop button.
 `say` then returns as it does when someone talks over it, interrupted, with how much of each sentence was
 heard. Cancelling the task that awaits `say` stops it too, but raises, and what was heard is lost.
@@ -49,6 +56,7 @@ if TYPE_CHECKING:  # hearing is a type here only: speaking never makes one
 MAX_QUEUED_SECONDS = 120  # how far synthesis may run ahead of the speaker, at most
 PIECES_PER_SECOND = 1 / 0.08  # Phonon's frames are 80 ms
 MAX_QUEUED_SENTENCES = 16  # cut but not yet synthesized: past this, the text's source waits
+SOUND_BEGINS_SECONDS = 0.1  # how much of a sound `sound` writes before it returns, the rest as it plays
 
 
 @dataclass
@@ -132,6 +140,9 @@ class Speaking:
         self.normalize = normalize
         self._interrupting: asyncio.Event | None = None  # the `say` under way's, for `interrupt`
         self._stretches = 0  # stretches entered, not yet left: while any is, `say` does not wait to be heard
+        self._writing = asyncio.Lock()  # one writer at a time: words, or a sound
+        self._sounding: asyncio.Task | None = None  # the rest of a sound, being written as it plays
+        self._saying: _Saying | None = None  # the `say` under way's steps, for `sound_in_gap`
 
     def interrupt(self) -> bool:
         """Stop what `say` is saying now, as someone talking over it would: the speaker is silenced, and `say`
@@ -154,7 +165,54 @@ class Speaking:
         finally:
             self._stretches -= 1
             if not self._stretches:
+                await self._sounded()
                 await self.speaker.finish()
+
+    async def sound(self, pcm: bytes) -> None:
+        """Play ``pcm`` (16-bit mono, 24 kHz) after what has been said, between one `say` and the next: a
+        chime before the words, or `speaker.silence` for a pause. It returns once the sound has begun, and is
+        written as it plays; what follows (a `say`, whose words are made meanwhile, or another sound) is
+        written after it. Outside a stretch, the next `say` or leaving `Speaking` waits for it to be heard."""
+        await self._sounded()
+        begins = round(SOUND_BEGINS_SECONDS * BYTES_PER_SECOND) // 2 * 2
+        async with self._writing:
+            await self.speaker.write(pcm[:begins])
+        if len(pcm) > begins:
+            self._sounding = asyncio.create_task(self._write_sound(pcm[begins:]))
+
+    async def sound_in_gap(self, pcm: bytes) -> bool:
+        """Play ``pcm`` now, if `say` is waiting for its text and everything written has been heard: a sound
+        that fills the wait (a pulse while a reply is worked out). False, playing nothing, otherwise: while
+        words are made, written or still to be heard, or when nothing is being said. Words that come while
+        it plays follow it. It returns once written, or once an interruption silenced it."""
+        saying, speaker = self._saying, self.speaker
+        writing = self._sounding is not None or self._writing.locked()
+        if saying is None or not saying.in_gap or writing or speaker.played_seconds < speaker.written_seconds:
+            return False
+        self._sounding = asyncio.create_task(self._write_sound(pcm))
+        await self._sounded()
+        return True
+
+    async def _write_sound(self, pcm: bytes) -> None:
+        async with self._writing:
+            await self.speaker.write(pcm)
+
+    async def _sounded(self) -> None:
+        """Wait until the sound being written, if any, is written; raise its failure. One cancelled (by an
+        interruption) is let go; cancelling the wait cancels the sound."""
+        sounding = self._sounding
+        if sounding is None:
+            return
+        try:
+            await asyncio.wait({sounding})
+        except asyncio.CancelledError:
+            sounding.cancel()
+            raise
+        finally:
+            if self._sounding is sounding and sounding.done():
+                self._sounding = None
+        if not sounding.cancelled():
+            sounding.result()
 
     async def __aenter__(self) -> "Speaking":
         await self.tts.__aenter__()
@@ -166,6 +224,12 @@ class Speaking:
         return self
 
     async def __aexit__(self, *_) -> None:
+        try:
+            await self._sounded()
+        finally:
+            await self._close()
+
+    async def _close(self) -> None:
         try:
             await self.speaker.close()
         finally:
@@ -209,7 +273,7 @@ class Speaking:
         )
         if listening is not None:
             await listening.start()
-        self._interrupting = asyncio.Event()
+        self._interrupting, self._saying = asyncio.Event(), _Saying(sentences, audio)
         stops = [self._interrupting] + ([listening.interrupted] if listening is not None else [])
         tasks = [
             asyncio.create_task(self._cut(text, spoken, sentences, as_written)),
@@ -230,7 +294,7 @@ class Speaking:
             await self._silence(tasks)
             raise
         finally:
-            self._interrupting = None
+            self._interrupting = self._saying = None
             spoken.underruns = self.speaker.underruns - underruns
             self.speaker.gain = 1.0
             if listening is not None:
@@ -267,6 +331,8 @@ class Speaking:
     async def _silence(self, tasks: list[asyncio.Task]) -> None:
         """Stop the speaker first, then wait for the steps to clean up: a slow cleanup (asking Phonon to stop
         making the rest, closing the text's stream) must not keep the old text playing."""
+        sounding, self._sounding = self._sounding, None  # a sound in the gap, silenced with the words
+        tasks = tasks + [sounding] if sounding is not None else tasks
         for task in tasks:
             task.cancel()
         await self.speaker.stop()
@@ -277,10 +343,12 @@ class Speaking:
     ) -> None:
         """Text, as it arrives, into whole sentences, each normalized (unless ``as_written``) and queued for
         synthesis."""
-        buffer = SentenceBuffer()
+        buffer, saying = SentenceBuffer(), self._saying
         async for piece in _pieces(text):
             for sentence in buffer.add(piece):
                 await sentences.put(self._sentence(sentence, spoken, as_written))
+        if saying is not None:
+            saying.text_given = True
         if rest := buffer.flush():
             await sentences.put(self._sentence(rest, spoken, as_written))
         await sentences.put(None)
@@ -303,14 +371,20 @@ class Speaking:
 
     async def _synthesize(self, sentences: asyncio.Queue, audio: asyncio.Queue) -> None:
         """One sentence at a time, in order, each as soon as the one before it is made."""
+        saying = self._saying
         while (sentence := await sentences.get()) is not None:
+            if saying is not None:
+                saying.synthesizing = True
             async for pcm in self.tts.stream(sentence.said):
                 await audio.put((sentence, pcm))
+            if saying is not None:
+                saying.synthesizing = False
         await audio.put(None)
 
     async def _play(self, audio: asyncio.Queue, spoken: Spoken, on_sentence) -> None:
         """Each piece of audio to the speaker as it comes; then wait until the last of it has played, unless
-        in a stretch, whose end waits instead."""
+        in a stretch, whose end waits instead. A sound begun before it (`sound`) is written first."""
+        await self._sounded()
         playing = None
         while (item := await audio.get()) is not None:
             sentence, pcm = item
@@ -323,10 +397,27 @@ class Speaking:
             # Counted as it goes to the speaker, which may take a while to write a long piece: a stop
             # meanwhile finds the sentence begun, and what of it was heard is what the speaker says played.
             sentence.seconds += len(pcm) / BYTES_PER_SECOND
-            await self.speaker.write(pcm)
+            async with self._writing:  # after a sound in the gap, if one is being written
+                await self.speaker.write(pcm)
         if not self._stretches:
             await self.speaker.finish()
         spoken.finished_at = self._clock()
+
+
+@dataclass
+class _Saying:
+    """Where the `say` under way's steps are, for `sound_in_gap`."""
+
+    sentences: asyncio.Queue
+    audio: asyncio.Queue
+    text_given: bool = False  # all of the application's text has arrived
+    synthesizing: bool = False  # a sentence is being made
+
+    @property
+    def in_gap(self) -> bool:
+        """Waiting for more text, with nothing cut, made or to write."""
+        idle = not self.synthesizing and self.sentences.empty() and self.audio.empty()
+        return not self.text_given and idle
 
 
 def _heard(spoken: Spoken, played: float) -> None:

@@ -60,11 +60,12 @@ each and what to notice.
 | 6 | `speak` | Typed text spoken, and how long until its first sound. |
 | 7 | `sentences` | Speaking text as it arrives, against waiting for all of it. |
 | 8 | `stretch` | Lines said one after another with no gap, against each waiting for the last. |
-| 9 | `echo_problem` | A loudspeaker heard by its own microphone, and echo cancellation taking it out. |
-| 10 | `repeat` | The whole loop: it hears you and says it back. |
-| 11 | `respond` | The same loop with a few rules in the middle: only the application changes. |
-| 12 | `barge_in` | Talk over it: it stops, hears you, and knows how much of its reply you heard. |
-| 13 | `wake_word` | Answering only when called by name, with no keyword model. `--listen` to call it. |
+| 9 | `sounds` | A chime before the words, and pulses while the answer is worked out, never over a word. |
+| 10 | `echo_problem` | A loudspeaker heard by its own microphone, and echo cancellation taking it out. |
+| 11 | `repeat` | The whole loop: it hears you and says it back. |
+| 12 | `respond` | The same loop with a few rules in the middle: only the application changes. |
+| 13 | `barge_in` | Talk over it: it stops, hears you, and knows how much of its reply you heard. |
+| 14 | `wake_word` | Answering only when called by name, with no keyword model. `--listen` to call it. |
 
 In a conversation, what you said is in cyan and what is said back in green, each sentence shown as its
 first sound plays; notes are dim. `NO_COLOR=1` turns the colors off.

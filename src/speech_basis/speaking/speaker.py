@@ -228,6 +228,11 @@ class PipeWireSpeaker:
                 await process.wait()
 
 
+def silence(seconds: float) -> bytes:
+    """``seconds`` of silence, as a speaker plays it: a pause."""
+    return bytes(round(seconds * SAMPLE_RATE) * 2)
+
+
 def default_speaker() -> PipeWireSpeaker:
     """The speaker to use: PipeWire's default output."""
     return PipeWireSpeaker()

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "speech-basis"
-version = "0.2.0.dev12"
+version = "0.2.0.dev13"
 description = "Hearing and speaking for spoken applications: Silero VAD, Parakeet ASR, Phonon TTS, PipeWire."
 readme = "README.md"
 license = "MIT"
