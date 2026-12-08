@@ -143,6 +143,30 @@ async def test_cancelling_say_silences_the_speaker():
     assert len(speaker.written) < 8
 
 
+async def test_interrupting_say_silences_the_speaker_and_returns_what_was_heard():
+    speaker = FakeSpeaker(pace=0.2)  # each 0.1 s piece is written, and heard, 0.2 s after the last
+    talk = speaking(speaker=speaker)
+    saying = asyncio.create_task(talk.say("One. Two. Three. Four."))
+    await asyncio.sleep(0.5)  # two pieces heard, "One." whole, the third under way
+    assert talk.interrupt() is True
+    spoken = await saying
+    assert spoken.interrupted
+    assert speaker.stopped == 1
+    assert [round(s.heard_seconds, 2) for s in spoken.sentences[:2]] == [0.2, 0.0]
+    assert spoken.heard_text == "One."
+    assert not any(s.heard_seconds for s in spoken.sentences[2:])
+    assert talk.interrupt() is False  # nothing is being said now
+
+
+async def test_interrupt_changes_nothing_when_nothing_is_said():
+    talk = speaking()
+    assert talk.interrupt() is False
+    spoken = await talk.say("One. Two.")
+    assert not spoken.interrupted
+    assert talk.interrupt() is False
+    assert [round(s.heard_seconds, 2) for s in spoken.sentences] == [0.2, 0.2]
+
+
 class SlowToStopTTS(FakeTTS):
     """Takes 0.3 s to clean up when it is stopped, as asking Phonon to stop can."""
 

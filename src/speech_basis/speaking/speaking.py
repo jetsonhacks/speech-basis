@@ -19,6 +19,10 @@ person heard. What they said is hearing's next line, from just before their firs
 ``barge_in=OBSERVE`` the same is detected and changes nothing: no lower voice, no stop, and what was said over
 it is let go. Either way `Spoken.overlaps` lists each stage seen, with its times, to judge barge-in by. With
 ``on_overlap``, the words said over it decide whether it stops (see `overlapping`).
+
+The application can stop it the same way, with `interrupt`: for a barge-in of its own, or a Stop button.
+`say` then returns as it does when someone talks over it, interrupted, with how much of each sentence was
+heard. Cancelling the task that awaits `say` stops it too, but raises, and what was heard is lost.
 """
 
 import asyncio
@@ -64,7 +68,7 @@ class Spoken:
     first_sound_at: float | None = None  # its first audio went to the speaker
     finished_at: float | None = None  # the last audio had played
     underruns: int = 0  # gaps where the speaker ran out of audio
-    interrupted: bool = False  # someone talked over it, and it stopped
+    interrupted: bool = False  # it stopped before the end: someone talked over it, or `interrupt` was called
     overlaps: list[Overlap] = field(default_factory=list)  # each stage of talking over it, with barge-in
 
     @property
@@ -120,6 +124,16 @@ class Speaking:
                 ) from error
             normalize = phonon()
         self.normalize = normalize
+        self._interrupting: asyncio.Event | None = None  # the `say` under way's, for `interrupt`
+
+    def interrupt(self) -> bool:
+        """Stop what `say` is saying now, as someone talking over it would: the speaker is silenced, and `say`
+        returns what was said, interrupted, with how much of each sentence was heard. False, changing nothing,
+        when nothing is being said. Call it on the event loop that `say` runs on."""
+        if self._interrupting is None or self._interrupting.is_set():
+            return False
+        self._interrupting.set()
+        return True
 
     async def __aenter__(self) -> "Speaking":
         await self.tts.__aenter__()
@@ -149,9 +163,10 @@ class Speaking:
         ``on_sentence`` is called with each sentence as its first sound goes to the speaker: to show it as
         a caption, say. ``barge_in`` is `OFF`, `OBSERVE` or `ACT` (True is `ACT`): with `ACT`, someone talking
         over it stops it; with `OBSERVE` that is only reported (see the module's text). With `ACT` and
-        ``on_overlap``, what was said over it decides (`overlapping`). Returns once the last
-        sound has played, or once it was interrupted. If synthesis or the speaker fails, or the caller
-        cancels, the speaker is silenced at once and the error (or cancellation) is raised.
+        ``on_overlap``, what was said over it decides (`overlapping`). Returns once the last sound has
+        played, or once it was interrupted: by someone talking over it, or by `interrupt`. If synthesis or
+        the speaker fails, or the caller cancels, the speaker is silenced at once and the error (or
+        cancellation) is raised.
 
         With ``as_written``, each sentence is sent to the speech model exactly as written, not normalized:
         text already written to be said (a script's recitation, say), in this call only.
@@ -171,9 +186,10 @@ class Speaking:
         audio: asyncio.Queue[tuple[Sentence, bytes] | None] = asyncio.Queue(
             maxsize=round(MAX_QUEUED_SECONDS * PIECES_PER_SECOND)
         )
-        interrupted = listening.interrupted if listening is not None else asyncio.Event()
         if listening is not None:
             await listening.start()
+        self._interrupting = asyncio.Event()
+        stops = [self._interrupting] + ([listening.interrupted] if listening is not None else [])
         tasks = [
             asyncio.create_task(self._cut(text, spoken, sentences, as_written)),
             asyncio.create_task(self._synthesize(sentences, audio)),
@@ -181,7 +197,7 @@ class Speaking:
         ]
         failure = None
         try:
-            if await self._until_done_or(interrupted, tasks):
+            if await self._until_done_or(stops, tasks):
                 spoken.interrupted = True
                 played = self.speaker.played_seconds
                 await self._silence(tasks)
@@ -193,6 +209,7 @@ class Speaking:
             await self._silence(tasks)
             raise
         finally:
+            self._interrupting = None
             spoken.underruns = self.speaker.underruns - underruns
             self.speaker.gain = 1.0
             if listening is not None:
@@ -210,16 +227,17 @@ class Speaking:
         return self.hearing
 
     @staticmethod
-    async def _until_done_or(interrupted: asyncio.Event, tasks: list[asyncio.Task]) -> bool:
-        """Wait for all of ``tasks``, raising the first failure; True if ``interrupted`` came first."""
+    async def _until_done_or(stops: list[asyncio.Event], tasks: list[asyncio.Task]) -> bool:
+        """Wait for all of ``tasks``, raising the first failure; True if any of ``stops`` came first."""
         everything = asyncio.gather(*tasks)
         # Collected however it ends, so an interruption or the caller's cancel leaves no "never retrieved".
         everything.add_done_callback(lambda done: done.cancelled() or done.exception())
-        stopped = asyncio.create_task(interrupted.wait())
+        stopped = {asyncio.create_task(stop.wait()) for stop in stops}
         try:
-            await asyncio.wait({everything, stopped}, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait({everything, *stopped}, return_when=asyncio.FIRST_COMPLETED)
         finally:
-            stopped.cancel()
+            for waiting in stopped:
+                waiting.cancel()
         if everything.done():
             everything.result()  # raises the first failure, if there was one
             return False

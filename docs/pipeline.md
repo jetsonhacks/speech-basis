@@ -209,6 +209,11 @@ line when it ends, and answers `STOP` (the line is the next one heard), `CARRY_O
 was said is let go, never a line) or `DUCK` (stay lowered). An "okay" said in passing need not cut a sentence
 off. Speech Basis ships no rule for which is which: that is the application's.
 
+An application may also stop speaking itself, by a barge-in of its own or a Stop button:
+`speaking.interrupt()` stops it as someone talking over it would, and `say` returns what was said, interrupted,
+with how much of each sentence was heard. Cancelling the task awaiting `say` stops it too, but raises, and what
+was heard is lost.
+
 ## Recording a conversation
 
 `recording.py` · option `--record` on `repeat`, `respond`, `barge_in` and the assistant
